@@ -16,20 +16,21 @@ Host GCC에서 `-std=c11 -O2 -Wall -Wextra -Werror -Wpedantic`으로 빌드했�
 - 부팅 중 유지된 run=1의 자동 시작 차단, IDLE run-low 후 시작
 - 100표본 bootstrap, 운전·정지·재기동 시 재충전
 - 기본 출력 허용 guard, latch fault, 필터 이전 과전류 검사
-- 전류 반대 부호, 음수/상한 초과/NaN/무한대 지령 거부
+- 구동 방향과 반대인 측정 전류, 지령 절댓값 상한 초과, NaN/무한대 거부
 - ADC rail, 잘못된 영점과 불안정 보정 거부
 - 도달할 수 없는 지령에서 duty 포화와 적분항 제한
 - 지령 0에서 적분·reference 초기화와 출력 OFF
 
-임시 RL 모델(R=6 Ω, L=1 mH, 12 V, 1 tick 지연, 1 µs 손실 근사)에서는 0.200 A 지령에 약 **0.1995 A**로 수렴했습니다. 역기전력을 0 V에서 2.4 V로 바꾼 뒤에도 약 0.1995 A로 회복했습니다. ADC 양자화를 포함하지만 스위칭 회로·센서 실제 RC·기계적 회전·발열을 모델링한 결과가 아닙니다.
+평균 RL 모델에서 L=200 µH, R=0.8·1.4·2.0 Ω 각각에 ±0.200 A 지령을 시험했습니다. 역기전력 2.4 V 변화 전후 모든 경우 전류의 절댓값이 약 **0.1994~0.1995 A**였습니다. 모델은 12 V 버스, 1 표본 지연, 1 µs 손실 근사, ADC 양자화를 사용합니다. 실제 PWM 전류 리플과 기계적 방향 전환은 실물 계측 대상입니다.
 
-### 2. App 모의 HAL 29개 시나리오
+### 2. App 모의 HAL 30개 시나리오
 
 동일 test runner가 `HB_HARDWARE_VERIFIED=0/1` 두 빌드를 실행했습니다.
 
 - ADC 1회 arm, timer base 1회 시작, 초기 MOE OFF
 - 교정 중 MOE OFF, bootstrap에서 CCR1/CCR2=0
-- 운전에서 CCR1 PWM·CCR2=0, 정지와 오류에서 MOE OFF
+- 양수 지령에서 CCR1 PWM, 음수 지령에서 CCR2 PWM, 정지와 오류에서 MOE OFF
+- 운전 중 부호 전환 차단, `run=0` 후 재기동, 0 A를 거친 부호 전환 차단
 - ADC driver 오류·샘플 중단·비상 정지, PRIMASK 저장/복원
 - CH2 PWM2 오설정, ADC rank/differential 오설정 거부
 - TIM1 PLL ×2 경로·잘못된 주파수 거부, APB prescaler 계산
@@ -50,15 +51,15 @@ make CROSS_COMPILE=/path/to/arm-none-eabi-
 
 | 항목 | 결과 |
 |---|---|
-| text | 12,480 B |
+| text | 12,548 B |
 | data | 20 B |
 | bss | 4,436 B, 4 KiB stack 예약 포함 |
-| FLASH 사용량 | 12,500 B / 512 KiB |
+| FLASH 사용량 | 12,568 B / 512 KiB |
 | RAM 사용량 | 4,448 B / 64 KiB |
 
 CCM 16 KiB는 이 linker script에서 사용하지 않습니다. 이전 사용자 runtime의 object를 재사용하지 않는 새 build 디렉터리에서 표준 라이브러리 링크를 확인했습니다. Makefile 빌드에는 GCC뿐 아니라 newlib-nano/nosys 라이브러리도 필요하며 CI 설치 목록에 포함했습니다. 다른 GCC 버전·옵션에서는 크기와 파일 hash가 달라질 수 있습니다. 생성 binary는 Git에 커밋하지 않으며 workflow에서 기본 출력 차단 빌드를 생성할 수 있습니다. 원격 workflow 실행 성공은 별도의 상태입니다.
 
-사용자가 사용할 경로는 [CubeMX 생성 → 파일 5개 추가 → CubeIDE Build](INTEGRATION_KO.md)입니다. 위 명령행 ARM 링크 검증이 CubeIDE GUI에서 생성/빌드까지 시험했다는 뜻은 아닙니다.
+사용자가 사용할 경로는 [CubeMX 생성 → 파일 5개 추가 → CubeIDE Build](INTEGRATION_KO.md)입니다. 사용자가 제공한 생성 소스에서 `HB_App_Init()` 호출을 연결하고 양방향 파일 5개를 적용한 뒤, STM32CubeF3 v1.11.6으로 Debug·Release에 해당하는 ARM GCC 옵션에서 링크를 확인했습니다.
 
 ### 4. 회로도·PCB 연결
 

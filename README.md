@@ -1,10 +1,10 @@
-# H-bridge 0.0.1 — STM32 전류제어
+# H-bridge 0.0.2 — STM32 전류제어
 
-첨부 Hbridge PCB와 **NUCLEO-F303ZE**로 **12 V 브러시 DC 모터의 양(+) 전류 지령**을 제어하는 초기 펌웨어입니다. 3상 BLDC용 정류 코드는 아닙니다.
+Hbridge PCB와 **NUCLEO-F303ZE**로 **12 V 브러시 DC 모터의 양방향 전류**를 제어합니다. 양수 지령은 TIM1 CH1 쪽, 음수 지령은 CH2 쪽을 PWM으로 구동합니다.
 
 회로의 UCC21331CDR 두 개에 **4개 독립 게이트 입력**을 제공합니다. TIM1 상보 PWM·1 µs dead time, 20 kHz ADC 동기 측정, TMCS1108A3B 영점 보정, 지령 ramp, PI anti-windup, 부트스트랩 충전, 소프트웨어 과전류·ADC 중단 감시를 포함합니다. 정지 시 MOE를 해제해 네 입력을 LOW로 합니다.
 
-**기본값은 `HB_HARDWARE_VERIFIED=0`: 측정·보정은 실행하지만 모터 구동은 거부합니다.** [첫 시험 절차](docs/BRINGUP_KO.md)를 통해 배선·실장·파형을 확인하는 작업자를 위한 설정입니다. 실제 보드 또는 모터에서 시험한 결과는 없습니다. 모터 정격 0.5 A·스톨 2 A·R=6 Ω·L=1 mH는 사용자의 요청에 따라 둔 **임시 가정**이며, 시험 지령 상한 0.5 A·소프트웨어 차단 1 A도 실제 정격에 맞춰 다시 정해야 합니다.
+기본 `HB_HARDWARE_VERIFIED=0` 빌드는 센서 측정과 영점 보정을 수행하고 출력을 차단합니다. 실제 보드의 구동 파형은 검증 전입니다. 평균 RL 시험 모델에 측정 인덕턴스 **200 µH**와 저항 범위 **0.8~2.0 Ω**의 임시 대표값 **1.4 Ω**을 사용합니다. 전류 지령 범위는 **−0.5~+0.5 A**, 소프트웨어 과전류 차단 기준은 필터 전 ADC 측정 전류의 절댓값 **1 A 초과**입니다. [첫 시험 절차](docs/BRINGUP_KO.md) · [모터 모델 가정](docs/MOTOR_ASSUMPTIONS_KO.md)
 
 ## 먼저 읽을 문서
 
@@ -13,7 +13,7 @@
 3. [CubeIDE 가져오기와 코드를 넣을 위치](docs/INTEGRATION_KO.md)
 4. [모터 추정값·제어 파라미터](docs/MOTOR_ASSUMPTIONS_KO.md)
 5. [처음 켜는 순서와 지령 입력](docs/BRINGUP_KO.md)
-6. [검증 결과와 확인하지 못한 항목](docs/VALIDATION.md)
+6. [빌드와 시험 결과](docs/VALIDATION.md)
 
 ## 배선 요약
 
@@ -66,13 +66,13 @@ CubeIDE Live Expressions에 `hb_request`와 `hb_status`를 추가합니다. 보�
 
 ```c
 hb_request.run = 0;          // 보정 후 run=0을 한 번 확인해야 시작 가능
-hb_request.current_A = 0.1f;
+hb_request.current_A = 0.1f; // 정방향 +0.1 A, 역방향 시험은 -0.1f
 hb_request.run = 1;          // 5 ms bootstrap 후 전류 지령을 서서히 적용
 
 hb_request.run = 0;          // 정지: 4개 게이트 입력 LOW
 ```
 
-부팅·보정 중 미리 넣은 run=1로 자동 시작하지 않습니다. 오류는 MCU reset까지 유지됩니다. 기본 검증 guard=0에서 시작을 요청하면 `HB_FAULT_NOT_VERIFIED`로 정지합니다.
+방향을 바꿀 때는 `run=0`을 주고 축이 멈춘 뒤 반대 부호 지령을 넣어 다시 기동합니다. 운전 중 반대 부호를 입력하면 출력이 꺼지고 `run=0`을 받을 때까지 기동 대기 상태가 유지됩니다. 오류는 MCU reset까지 유지됩니다. 기본 검증 guard=0에서 시작을 요청하면 `HB_FAULT_NOT_VERIFIED`로 정지합니다.
 
 ## 참고한 기존 예제
 

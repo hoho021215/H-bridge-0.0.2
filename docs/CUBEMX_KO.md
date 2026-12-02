@@ -81,7 +81,7 @@ Break and Dead Time에서는 다음과 같이 설정합니다.
 
 C 코드의 `HB_DEADTIME_TICKS`는 `Core/Inc/main.h`의 USER CODE Private defines에서만 정의합니다. CubeMX가 main.h를 새로 만들면 [통합 안내](INTEGRATION_KO.md)에 따라 이 정의를 추가합니다. CubeMX Dead Time 설정과 이 상수는 동일해야 하며, App의 초기 설정 검사가 둘의 불일치를 거부합니다.
 
-CH1/CH1N은 Q1/Q2를 상보 구동합니다. CH2의 CCR=0은 Q3 OFF·Q4 ON 상태입니다. **CH2를 PWM2로 바꾸면 이 관계가 반대가 됩니다.** 펌웨어의 초기 설정 검사가 이 오류를 거부합니다.
+CH1/CH1N은 Q1/Q2, CH2/CH2N은 Q3/Q4를 상보 구동합니다. 양수 지령은 CCR1, 음수 지령은 CCR2에 듀티를 쓰고 반대쪽 CCR은 0으로 둡니다. PWM1에서 CCR이 0이면 해당 다리의 상측은 OFF, 하측은 ON입니다. 초기 설정 검사는 두 채널이 PWM1인지 확인합니다.
 
 Center-aligned로 변경하면 샘플·update 횟수와 제어 주기가 달라집니다. 현재의 `Ts=50 µs` 코드를 그대로 사용하지 않습니다.
 
@@ -105,7 +105,7 @@ Center-aligned로 변경하면 샘플·update 횟수와 제어 주기가 달라�
 
 NVIC → `ADC1 and ADC2 global interrupt`를 Enable, Preemption Priority 1, Subpriority 0으로 둡니다. `System tick timer`(SysTick)의 Preemption Priority는 3, Subpriority는 0으로 둡니다. HAL의 SysTick 주기는 1 ms입니다. TIM1 update/compare interrupt와 DMA interrupt는 이번 루프에 필요하지 않습니다.
 
-CH4 PWM2의 OC4REF는 CNT=2700에서 상승하므로 ADC는 주기 시작 후 **37.5 µs**에 시작됩니다. 36 MHz에서 19.5+12.5 cycles 변환 시간은 약 0.89 µs입니다. 최대 듀티 50%라 왼쪽 상측 OFF 이후에 측정하며 센서가 권선에 직렬이라는 전제를 사용합니다.
+CH4 PWM2의 OC4REF는 CNT=2700에서 상승하므로 ADC는 주기 시작 후 **37.5 µs**에 시작됩니다. 36 MHz에서 19.5+12.5 cycles 변환 시간은 약 0.89 µs입니다. 최대 듀티 50%에서는 양방향 모두 PWM을 내는 다리의 상측 FET이 꺼진 뒤 직렬 센서로 전류를 측정합니다.
 
 이 샘플은 OFF 구간의 순간 전류입니다. PWM 평균 전류나 FOC의 Iq와 동일한 값으로 간주하지 않습니다. 센서 지연과 R13/C20 필터를 고려해 실측으로 시점을 확인해야 합니다. ADC ISR의 계산·HAL 처리까지 다음 update 전에 끝나야 하며 실측 실행 시간은 아직 확인하지 않았습니다.
 
