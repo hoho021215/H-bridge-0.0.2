@@ -4,9 +4,9 @@
 #include "hb_control.h"
 
 /* 사용자 입력: 응용 코드 또는 Live Expressions에서 변경하는 지령입니다.
- * 시작할 때 run=0에서 전류 지령을 입력한 다음 run=1을 요청합니다. */
+ * 방향을 바꿀 때 run=0을 요청하고 축이 멈춘 뒤 새 지령과 run=1을 입력합니다. */
 typedef struct {
-    float current_A;       /* 전류 지령 [A]. 허용 범위는 0~HB_CURRENT_COMMAND_MAX_A입니다. */
+    float current_A;       /* 전류 지령 [A]. 허용 범위는 -HB_CURRENT_COMMAND_MAX_A부터 +HB_CURRENT_COMMAND_MAX_A까지입니다. */
     uint32_t run;          /* 0: 네 게이트 입력 LOW로 정지 요청, 1: 기동/운전 요청 */
 } HB_Request;
 

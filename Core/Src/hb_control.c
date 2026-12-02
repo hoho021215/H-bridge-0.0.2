@@ -89,14 +89,16 @@ void HB_Control_Step(HB_Control *c, uint16_t raw,
         HB_Control_Trip(c, HB_FAULT_OVERCURRENT);
         return;
     }
-    /* 정상 전류 지령은 0~상한 [A]. 이 비교는 NaN과 +/-무한대도 거부합니다. */
-    if (!(command_A >= 0.0f && command_A <= HB_CURRENT_COMMAND_MAX_A)) {
+    /* 양방향 지령의 절댓값을 제한하며, NaN과 +/-무한대도 거부합니다. */
+    if (!(command_A >= -HB_CURRENT_COMMAND_MAX_A &&
+          command_A <= HB_CURRENT_COMMAND_MAX_A)) {
         HB_Control_Trip(c, HB_FAULT_COMMAND);
         return;
     }
     if (run_request == 0U) {
         /* 정상 정지 요청: 이후 새 시작을 허용하되 듀티/적분/내부 지령은 모두 0으로 만듭니다. */
         c->saw_idle_run_low = 1U;
+        c->drive_direction = 0;
         c->state = HB_STATE_IDLE;
         c->phase_count = 0U;
         stop_output(c);
@@ -115,12 +117,23 @@ void HB_Control_Step(HB_Control *c, uint16_t raw,
         HB_Control_Trip(c, HB_FAULT_NOT_VERIFIED);
         return;
     }
-    if (c->current_A < HB_POLARITY_TRIP_A) {
+    const int32_t requested_direction = command_A > 0.0f ? 1 : -1;
+    if (c->drive_direction != 0 && c->drive_direction != requested_direction) {
+        /* 운전 중 부호 변경을 감지하면 출력 차단 후 명시적인 run=0을 기다립니다.
+         * 중간에 0 A 지령이 들어와도 그전의 구동 방향을 기억합니다. */
+        c->saw_idle_run_low = 0U;
+        c->state = HB_STATE_IDLE;
+        c->phase_count = 0U;
+        stop_output(c);
+        return;
+    }
+    if ((float)requested_direction * c->current_A < HB_POLARITY_TRIP_A) {
         HB_Control_Trip(c, HB_FAULT_CURRENT_POLARITY);
         return;
     }
 
     if (c->state == HB_STATE_IDLE) {
+        c->drive_direction = requested_direction;
         c->state = HB_STATE_BOOTSTRAP;
         c->phase_count = 0U;
         c->gates_enabled = 1U;
@@ -139,7 +152,8 @@ void HB_Control_Step(HB_Control *c, uint16_t raw,
     const float ts = 1.0f / (float)HB_PWM_HZ;
     const float slew = HB_REFERENCE_SLEW_A_S * ts;
     c->reference_A += clamp(command_A - c->reference_A, -slew, slew);
-    const float error = c->reference_A - c->filtered_A; /* 전류 오차 [A]. 양수면 전류를 더 올려야 합니다. */
+    /* 전류 지령과 피드백은 부호를 유지하고, PI는 선택한 방향의 듀티 크기를 계산합니다. */
+    const float error = (float)c->drive_direction * (c->reference_A - c->filtered_A);
     /* 적분 후보 [duty] = 이전 적분 + Ki[duty/(A*s)] * 오차[A] * 주기[s]. */
     const float candidate_i = clamp(c->integrator + HB_PI_KI_DUTY_PER_A_S
                                    * error * ts, -HB_DUTY_MAX, HB_DUTY_MAX);

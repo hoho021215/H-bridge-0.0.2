@@ -43,7 +43,7 @@ def main():
                      f"-DHB_DEADTIME_TICKS={deadtime}", "-Itests/fakes", "-ICore/Inc",
                      "Core/Src/hb_app.c", "Core/Src/hb_control.c", "tests/test_app.c",
                      "-o", target])
-        cases = COMMON_CASES + (["run_stop"] if verified else [])
+        cases = COMMON_CASES + (["run_stop", "reverse"] if verified else [])
         for case in cases:
             run([target, case])
             count += 1

@@ -22,29 +22,29 @@
  * 데드타임 HB_DEADTIME_TICKS는 중복 없이 main.h에서만 정의합니다. */
 #define HB_PWM_HZ                  20000U    /* PWM/정상 제어 주파수 [Hz]. 20 kHz -> 제어 주기 50 us. */
 #define HB_TIMER_CLOCK_HZ          72000000U /* TIM1 입력 클럭 [Hz]. 주파수/실제 설정 일치 검사에 사용합니다. */
-#define HB_PWM_PERIOD_TICKS        3600U     /* PWM 한 주기의 count 수 [tick]. ARR=3599, 듀티 20% -> CCR1=720. */
+#define HB_PWM_PERIOD_TICKS        3600U     /* PWM 한 주기의 count 수 [tick]. ARR=3599, 듀티 20% -> 비교값 720. */
 #define HB_ADC_TRIGGER_TICKS       2700U     /* ADC 시작 위치 [tick]. 2700/72 MHz=37.5 us, CH4 PWM2/TRGO로 생성. */
 
-/* 모터 임시 모델값: 실제 정격/실측값이 아닙니다. MOTOR_ASSUMPTIONS_KO.md 참고.
- * 아래 가정을 바꿔도 전류 지령 상한/과전류 차단값이 자동으로 바뀌지는 않습니다. */
+/* 평균 RL 모의시험의 모터 모델. Ra는 측정 범위의 임시 중간값입니다.
+ * 시험 결과를 PI 이득과 전류 제한 검토에 사용합니다. */
 #define HB_ASSUMED_BUS_V           12.0f  /* 모터 버스 전압 가정 [V]. 별도 게이트 전원 15 V와 구분합니다. */
 #define HB_ASSUMED_MOTOR_RATED_A    0.5f   /* 정격 전류 가정 [A]. 초기 모델용이며 실제 허용 전류를 뜻하지 않습니다. */
-#define HB_ASSUMED_MOTOR_STALL_A    2.0f   /* 회전이 멈췄을 때의 스톨 전류 가정 [A]. 실제 구속 시험값 아님. */
-#define HB_ASSUMED_MOTOR_R_OHM      6.0f   /* 권선 저항 가정 [ohm]. 12 V / 스톨 2 A로 산출한 RL 시험 모델값. */
-#define HB_ASSUMED_MOTOR_L_H        0.001f /* 권선 인덕턴스 가정 [H]. 0.001 H=1 mH, RL 모의 시험에 사용합니다. */
+#define HB_ASSUMED_MOTOR_R_OHM      1.4f   /* 측정 범위 0.8~2.0 ohm의 임시 중간값 [ohm]. */
+#define HB_ASSUMED_MOTOR_L_H        0.0002f /* 단자에서 측정한 200 uH [H]. */
+#define HB_ASSUMED_MOTOR_STALL_A    (HB_ASSUMED_BUS_V / HB_ASSUMED_MOTOR_R_OHM) /* 12 V 직결, 정지 상태 모델의 계산값 [A]. */
 
 /* 초기 시험 제한값/PI 이득. 실제 전원/모터/센서 응답을 측정해 조정합니다.
  * Kp가 커지면 같은 순간 오차에 대한 듀티 변화가 커지고, Ki가 커지면 오차가 더 빨리 누적됩니다.
  * 지나치게 큰 이득은 전류 진동/과도 응답을 만들 수 있으므로 초기값부터 실측하며 조정합니다.
  * ADC 기반 소프트웨어 정지는 별도의 하드웨어 단락 보호를 대신하지 않습니다. */
-#define HB_CURRENT_COMMAND_MAX_A   0.5f   /* 전류 지령 상한 [A]. 음수 또는 이 값을 넘는 지령은 오류로 정지. */
+#define HB_CURRENT_COMMAND_MAX_A   0.5f   /* 전류 지령 절댓값 상한 [A]. 부호로 정방향과 역방향을 선택합니다. */
 #define HB_SOFTWARE_TRIP_A          1.0f   /* 필터 전 측정 전류의 절댓값이 이 값 [A]을 초과하면 오류 유지 정지. */
 #define HB_DUTY_MAX                 0.50f  /* PI 듀티 상한 [0~1]. 50%에 고정하는 명령이 아니며 현재 0.50 초과는 거부. */
 #define HB_PI_KP_DUTY_PER_A         0.05f  /* 비례 이득 [duty/A]. 현재 전류 오차에 즉시 비례하는 듀티 보정량. */
 #define HB_PI_KI_DUTY_PER_A_S       5.0f   /* 적분 이득 [duty/(A*s)]. 오차*제어주기를 누적해 지속 오차를 줄입니다. */
 #define HB_CURRENT_LPF_ALPHA        0.2f   /* 전류 제어용 필터 계수. 새 측정값 20% + 이전 필터값 80%. 과전류 검사는 필터 전. */
 #define HB_REFERENCE_SLEW_A_S       0.5f   /* 전류 지령 변화율 제한 [A/s]. 단, 지령 0/정지 요청은 즉시 출력 OFF. */
-#define HB_POLARITY_TRIP_A         (-0.2f) /* 양의 구동 요청 중 측정 전류가 이 값 [A]보다 작으면 방향 오류로 정지. */
+#define HB_POLARITY_TRIP_A         (-0.2f) /* 지령 방향 기준으로 환산한 전류가 이 값 [A]보다 작으면 정지. */
 
 /* 보정/기동 시간은 20 kHz ADC 표본 수를 기준으로 정합니다. */
 #define HB_SENSOR_SETTLE_SAMPLES   200U  /* 센서 안정 대기 [표본]. 약 10 ms 동안 모든 게이트 입력 LOW. */

@@ -184,9 +184,10 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
             SET_BIT(TIM1->BDTR, TIM_BDTR_MOE);
             outputs_armed = 1U;
         }
-        /* duty는 0~1 비율입니다. 예: 0.20 x 3600 = CCR1 720(비교값 기준 20%). */
-        TIM1->CCR1 = (uint32_t)(control.duty * (float)HB_PWM_PERIOD_TICKS);
-        TIM1->CCR2 = 0U; /* 우측은 Q3 OFF/Q4 ON을 유지합니다. 양(+) 전류 구동만 지원합니다. */
+        /* 선택된 다리에서 PWM을 출력하고, 반대쪽 다리는 하측 FET을 ON으로 유지합니다. */
+        const uint32_t compare = (uint32_t)(control.duty * (float)HB_PWM_PERIOD_TICKS);
+        TIM1->CCR1 = control.drive_direction > 0 ? compare : 0U;
+        TIM1->CCR2 = control.drive_direction < 0 ? compare : 0U;
     }
     if (control.faults != 0U) hb_request.run = 0U;
     publish_status();

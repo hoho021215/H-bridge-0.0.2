@@ -55,7 +55,13 @@ static void test_faults(void)
     calibrate(&c, 1U);
     HB_Control_Step(&c, 1980U, 0.1f, 1U);
     assert(c.faults == HB_FAULT_CURRENT_POLARITY);
-    const float invalid[] = {-0.1f, HB_CURRENT_COMMAND_MAX_A + 0.1f,
+    calibrate(&c, 1U);
+    HB_Control_Step(&c, 2116U, -0.1f, 1U);
+    assert(c.faults == HB_FAULT_CURRENT_POLARITY && c.gates_enabled == 0U);
+    calibrate(&c, 1U);
+    HB_Control_Step(&c, 1696U, -0.1f, 1U);
+    assert(c.faults == HB_FAULT_OVERCURRENT && c.gates_enabled == 0U);
+    const float invalid[] = {-HB_CURRENT_COMMAND_MAX_A - 0.1f, HB_CURRENT_COMMAND_MAX_A + 0.1f,
                              NAN, INFINITY, -INFINITY};
     for (unsigned k = 0; k < sizeof(invalid) / sizeof(invalid[0]); ++k) {
         calibrate(&c, 1U);
@@ -89,13 +95,14 @@ static void test_saturation(void)
     puts("PASS unreachable target saturation, bounded integral and zero-command stop");
 }
 
-static void test_averaged_motor_model(void)
+static void test_averaged_motor_model(double resistance, int direction)
 {
     HB_Control c;
     calibrate(&c, 1U);
     double current = 0.0;
     double first = 0.0;
     const double dt = 1.0 / (double)HB_PWM_HZ;
+    const float command = (float)direction * 0.2f;
     for (unsigned k = 0; k < 80000U; ++k) {
         /* Averaged RL model, one-tick output delay, approximate 1 us loss.
          * Not a switching, mechanical, RC-filter or real-motor validation. */
@@ -103,21 +110,22 @@ static void test_averaged_motor_model(void)
         double effective_duty = (double)c.duty - 1.0e-6 * HB_PWM_HZ;
         if (effective_duty < 0.0 || c.gates_enabled == 0U) effective_duty = 0.0;
         current += dt * (HB_ASSUMED_BUS_V * effective_duty
-                         - HB_ASSUMED_MOTOR_R_OHM * current - emf)
+                         - resistance * current - emf)
                          / HB_ASSUMED_MOTOR_L_H;
-        if (current < 0.0) current = 0.0; /* Forward averaged model only. */
-        long raw = lround(2048.0 + current * HB_SENSOR_SENSITIVITY_V_A
+        if (current < 0.0) current = 0.0; /* The plant uses current magnitude in the running direction. */
+        long raw = lround(2048.0 + direction * current * HB_SENSOR_SENSITIVITY_V_A
                          / HB_ADC_VREF_V * HB_ADC_MAX_COUNT);
         assert(raw >= 0 && raw <= (long)HB_ADC_MAX_COUNT);
-        HB_Control_Step(&c, (uint16_t)raw, 0.2f, 1U);
+        HB_Control_Step(&c, (uint16_t)raw, command, 1U);
         assert(c.faults == 0U && isfinite(c.duty));
         assert(c.duty >= 0.0f && c.duty <= HB_DUTY_MAX);
         if (k == 39999U) first = current;
     }
     assert(fabs(first - 0.2) < 0.01);
     assert(fabs(current - 0.2) < 0.01);
-    printf("PASS provisional RL model: 0.200 A command -> %.4f A; after 2.4 V back-EMF step -> %.4f A\n",
-           first, current);
+    assert(c.drive_direction == direction && c.reference_A == command);
+    printf("PASS averaged RL, R=%.2f ohm, command=%+.3f A: %+.4f A, after 2.4 V BEMF step %+.4f A\n",
+           resistance, command, direction * first, direction * current);
 }
 
 int main(void)
@@ -125,6 +133,10 @@ int main(void)
     test_calibration_and_interlock();
     test_faults();
     test_saturation();
-    test_averaged_motor_model();
+    const double resistances[] = {0.8, HB_ASSUMED_MOTOR_R_OHM, 2.0};
+    for (unsigned k = 0; k < sizeof(resistances) / sizeof(resistances[0]); ++k) {
+        test_averaged_motor_model(resistances[k], 1);
+        test_averaged_motor_model(resistances[k], -1);
+    }
     return 0;
 }

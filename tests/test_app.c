@@ -193,6 +193,33 @@ int main(int argc, char **argv)
         assert(TIM1->CCR1 == 0U && TIM1->CCR2 == 0U);
         assert(hb_status.duty == 0.0f && hb_status.gates_enabled == 0U);
         assert(adc_starts == 1U && timer_starts == 1U);
+    } else if (strcmp(name, "reverse") == 0) {
+        assert(HB_HARDWARE_VERIFIED != 0U);
+        calibrate();
+        hb_request.current_A = -0.2f;
+        hb_request.run = 1U;
+        sample(2048U);
+        assert(hb_status.state == HB_STATE_BOOTSTRAP && moe() != 0U);
+        assert(TIM1->CCR1 == 0U && TIM1->CCR2 == 0U);
+        for (unsigned k = 0; k < HB_BOOTSTRAP_SAMPLES + 500U; ++k) sample(2048U);
+        assert(TIM1->CCR1 == 0U && TIM1->CCR2 > 0U && hb_status.reference_A < 0.0f);
+
+        hb_request.current_A = 0.2f;
+        sample(2048U);
+        assert(moe() == 0U && TIM1->CCR1 == 0U && TIM1->CCR2 == 0U);
+        for (unsigned k = 0; k < HB_BOOTSTRAP_SAMPLES + 1U; ++k) sample(2048U);
+        assert(hb_status.state == HB_STATE_IDLE && hb_status.faults == 0U && moe() == 0U);
+        hb_request.run = 0U;
+        sample(2048U);
+        request_start();
+        assert(hb_status.state == HB_STATE_BOOTSTRAP && moe() != 0U);
+
+        hb_request.current_A = 0.0f;
+        sample(2048U);
+        assert(hb_status.state == HB_STATE_IDLE && moe() == 0U);
+        hb_request.current_A = -0.2f;
+        sample(2048U);
+        assert(hb_status.state == HB_STATE_IDLE && hb_status.faults == 0U && moe() == 0U);
     } else if (strcmp(name, "adc_error") == 0) {
         calibrate();
         if (HB_HARDWARE_VERIFIED != 0U) request_start();

@@ -8,7 +8,7 @@ typedef enum {
     HB_STATE_OFFSET_CALIBRATION, /* 실제 무전류 상태의 ADC 평균을 영점으로 수집. */
     HB_STATE_IDLE,               /* 보정 완료/기동 대기: 출력 OFF. */
     HB_STATE_BOOTSTRAP,          /* 상측 OFF/양 하측 ON으로 상측 드라이버 전원을 충전. */
-    HB_STATE_RUNNING,            /* 양의 전류 지령에 대한 PI 제어. */
+    HB_STATE_RUNNING,            /* 기동 때 선택한 방향의 전류 PI 제어. */
     HB_STATE_FAULT               /* 오류 유지 상태: 출력 OFF, 재부팅 전 자동 재기동 없음. */
 } HB_State;
 
@@ -18,10 +18,10 @@ typedef enum {
     HB_FAULT_ADC_RAIL         = 1U << 0,  /* ADC 측정값이 입력 범위 끝에 근접. */
     HB_FAULT_OFFSET           = 1U << 1,  /* 영점 평균 범위 또는 표본 흔들림 이상. */
     HB_FAULT_OVERCURRENT      = 1U << 2,  /* 필터 전 전류의 절댓값이 차단값 초과. */
-    HB_FAULT_COMMAND          = 1U << 3,  /* 음수/상한 초과/NaN/무한대 전류 지령. */
+    HB_FAULT_COMMAND          = 1U << 3,  /* 지령 절댓값 상한 초과 또는 NaN/무한대. */
     HB_FAULT_NOT_VERIFIED     = 1U << 4,  /* 출력 허용 guard=0인 상태에서 구동 요청. */
     HB_FAULT_ADC_DRIVER       = 1U << 5,  /* HAL ADC 자체 보정/시작/변환 처리 오류. */
-    HB_FAULT_CURRENT_POLARITY = 1U << 6,  /* 양의 구동 요청에 대해 예상과 반대인 전류 검출. */
+    HB_FAULT_CURRENT_POLARITY = 1U << 6,  /* 구동 방향과 반대인 전류 검출. */
     HB_FAULT_ADC_TIMEOUT      = 1U << 7,  /* ADC 콜백 중단 감시의 시간 한계 초과. */
     HB_FAULT_CONFIGURATION    = 1U << 8,  /* 클럭/PWM/ADC 설정 검사 또는 타이머 설정/시작 실패. */
     HB_FAULT_PLATFORM         = 1U << 9   /* Error_Handler/CPU 예외/비상 정지 함수 호출. */
@@ -40,6 +40,7 @@ typedef struct {
     uint32_t hardware_verified; /* 1=출력 허용 설정. 실제 파형을 자동 측정한 결과가 아닙니다. */
     uint32_t saw_idle_run_low;  /* 보정 후 run=0을 한 번 확인했는지: 부팅 중 run=1 자동 기동 방지. */
     uint32_t gates_enabled;     /* 출력 허용 요청. 실제 MOE/게이트 입력은 App이 적용합니다. */
+    int32_t drive_direction;    /* +1: CCR1, -1: CCR2, 0: 대기. 명시적인 run=0까지 방향을 기억합니다. */
     uint16_t adc_raw;           /* 이번 ADC 원시 측정값 [count]. */
     float offset_count;        /* 전류 0 A에 해당하는 ADC 평균값 [count]. */
     float current_A;           /* 영점/감도로 환산한 전류 [A], 소프트웨어 필터 전. */
