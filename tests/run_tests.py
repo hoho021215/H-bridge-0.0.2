@@ -14,6 +14,8 @@ COMMON_CASES = [
     "init", "apb_prescaler", "guard", "adc_error", "adc_timeout", "emergency",
     "primask", "bad_mode", "bad_rank", "bad_differential", "bad_clock",
     "bad_frequency", "adc_start_failure", "timer_start_failure",
+    "offset_retry", "offset_retry_fault", "offset_wide_fault", "offset_mean_fault",
+    "rail_snapshot",
 ]
 
 
@@ -43,7 +45,7 @@ def main():
                      f"-DHB_DEADTIME_TICKS={deadtime}", "-Itests/fakes", "-ICore/Inc",
                      "Core/Src/hb_app.c", "Core/Src/hb_control.c", "tests/test_app.c",
                      "-o", target])
-        cases = COMMON_CASES + (["run_stop", "reverse"] if verified else [])
+        cases = COMMON_CASES + (["run_stop", "reverse", "polarity_snapshot"] if verified else [])
         for case in cases:
             run([target, case])
             count += 1

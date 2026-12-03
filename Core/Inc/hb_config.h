@@ -51,7 +51,8 @@
 #define HB_OFFSET_SAMPLES          1024U /* 영점 평균 [표본]. 약 51.2 ms, 모터가 멈추고 실제 전류가 0이어야 합니다. */
 #define HB_OFFSET_MIN_COUNT        1800U /* 허용 영점 ADC 평균의 하한 [count]. 3.3 V 센서의 중간 전압 근처인지 확인. */
 #define HB_OFFSET_MAX_COUNT        2300U /* 허용 영점 ADC 평균의 상한 [count]. */
-#define HB_OFFSET_MAX_SPAN_COUNT   64U   /* 영점 수집 중 최대값-최소값의 허용 폭 [count]. 초과 시 보정 불안정 오류. */
+#define HB_OFFSET_MAX_SPAN_COUNT   64U   /* 영점으로 채택할 1024개 표본의 최대값-최소값 상한 [count]. */
+#define HB_OFFSET_RETRY_DEVIATION_A 0.20f /* 첫 회차 폭 초과 시 재측정을 허용할 평균 대비 최대 편차 [A 환산]. */
 #define HB_ADC_RAIL_LOW_COUNT      124U  /* ADC 입력이 하단 레일에 가까운지 판단하는 경계 [count]. 미만이면 정지. */
 #define HB_ADC_RAIL_HIGH_COUNT     3971U /* ADC 입력이 상단 레일에 가까운지 판단하는 경계 [count]. 초과하면 정지. */
 #define HB_BOOTSTRAP_SAMPLES        100U /* 부트스트랩 충전 [표본]. 약 5 ms 동안 Q1/Q3 OFF, Q2/Q4 ON. */

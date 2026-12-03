@@ -82,17 +82,45 @@ static void test_faults(void)
     puts("PASS verification guard, latched faults, raw overcurrent, sign, NaN and calibration errors");
 }
 
-static void test_saturation(void)
+static void test_saturation(int direction)
 {
     HB_Control c;
     calibrate(&c, 1U);
-    for (unsigned k = 0; k < 80000U; ++k)
-        HB_Control_Step(&c, 2048U, 0.5f, 1U);
-    assert(c.faults == 0U && fabsf(c.duty - HB_DUTY_MAX) < 0.00001f);
-    assert(fabsf(c.integrator) <= HB_DUTY_MAX);
+    const float command = (float)direction * HB_CURRENT_COMMAND_MAX_A;
+    const uint16_t high_current = (uint16_t)(2048 + direction * 199); /* ~0.80 A in the drive direction. */
+    for (unsigned k = 0; k < 40000U; ++k)
+        HB_Control_Step(&c, 2048U, command, 1U);
+    assert(c.drive_direction == direction && c.duty == HB_DUTY_MAX);
+    assert(c.saturation_error_duty > 0.0f && fabsf(c.integrator) <= HB_DUTY_MAX);
+
+    for (unsigned k = 0; k < 20000U; ++k)
+        HB_Control_Step(&c, high_current, command, 1U);
+    assert(c.duty == 0.0f && c.saturation_error_duty < 0.0f);
+    assert(fabsf(c.integrator) < 0.001f); /* No sustained negative windup at the lower limit. */
+
+    const float previous_integral = c.integrator;
+    const float previous_excess = c.saturation_error_duty;
+    HB_Control_Step(&c, 2048U, command, 1U);
+    const float error = direction * (c.reference_A - c.filtered_A);
+    const float expected_integral = previous_integral + HB_PI_KI_DUTY_PER_A_S / HB_PWM_HZ
+                                  * (error - previous_excess / HB_PI_KP_DUTY_PER_A);
+    assert(fabsf(c.integrator - expected_integral) < 1.0e-7f);
+    for (unsigned k = 0; k < 20U; ++k)
+        HB_Control_Step(&c, 2048U, command, 1U);
+    assert(c.faults == 0U && c.duty > 0.0f && c.duty < HB_DUTY_MAX);
+    assert(c.saturation_error_duty == 0.0f && c.drive_direction == direction);
+
+    for (unsigned k = 0; k < 10000U; ++k)
+        HB_Control_Step(&c, 2048U, command, 1U);
+    assert(c.saturation_error_duty > 0.0f);
+    HB_Control reversing = c;
+    HB_Control_Step(&reversing, 2048U, -command, 1U);
+    assert(reversing.gates_enabled == 0U && reversing.saw_idle_run_low == 0U);
+    assert(reversing.integrator == 0.0f && reversing.saturation_error_duty == 0.0f);
     HB_Control_Step(&c, 2048U, 0.0f, 1U);
-    assert(c.gates_enabled == 0U && c.integrator == 0.0f && c.reference_A == 0.0f);
-    puts("PASS unreachable target saturation, bounded integral and zero-command stop");
+    assert(c.gates_enabled == 0U && c.duty == 0.0f && c.reference_A == 0.0f);
+    assert(c.integrator == 0.0f && c.saturation_error_duty == 0.0f);
+    printf("PASS upper/lower duty saturation, tracking recovery and stop, direction=%+d\n", direction);
 }
 
 static void test_averaged_motor_model(double resistance, int direction)
@@ -132,7 +160,8 @@ int main(void)
 {
     test_calibration_and_interlock();
     test_faults();
-    test_saturation();
+    test_saturation(1);
+    test_saturation(-1);
     const double resistances[] = {0.8, HB_ASSUMED_MOTOR_R_OHM, 2.0};
     for (unsigned k = 0; k < sizeof(resistances) / sizeof(resistances[0]); ++k) {
         test_averaged_motor_model(resistances[k], 1);

@@ -25,6 +25,11 @@ typedef struct {
     float filtered_A;          /* PI 제어 입력으로 사용하는 필터 전류 [A] */
     float reference_A;         /* 변화율 제한을 거친 내부 전류 지령 [A] */
     float duty;                /* PI 계산 듀티 [0~1 비율]. 0.10=10%, 입력용 변수가 아닙니다. */
+    uint32_t offset_attempt;      /* 영점 보정 회차. 0=표본 수집 전, 1=최초, 2=재측정. */
+    uint32_t offset_min_count;    /* 현재/마지막 보정 회차의 최소 ADC [count]. 수집 전 0. */
+    uint32_t offset_max_count;    /* 현재/마지막 보정 회차의 최대 ADC [count]. 수집 전 0. */
+    uint32_t rejected_span_count; /* 재측정으로 이어진 첫 회차의 폭 [count]. 재측정 요청 전 0. */
+    uint32_t fault_adc_raw;       /* 첫 오류 시점의 최근 ADC값 [count]. ADC 표본 수신 전 오류는 0. */
 } HB_Status;
 
 /* extern은 다른 파일에서 참조하기 위한 선언이며, 실제 변수는 hb_app.c에 있습니다. */

@@ -38,11 +38,15 @@ I = (ADC - 무전류 ADC 평균) × 3.3 / (4095 × 0.200)
 I_filtered += 0.2 × (I - I_filtered)
 reference = slew_limit(command, 0.5 A/s)
 error = drive_direction × (reference - I_filtered)
-integral += Ki × error × 50 µs     (포화를 더 키우는 방향은 적분 중지)
-duty = clamp(Kp × error + integral, 0, 0.50)
+integral = clamp(integral + Ki × error × 50 µs - 0.005 × 이전_포화차, -0.50, 0.50)
+요청_듀티 = Kp × error + integral
+duty = clamp(요청_듀티, 0, 0.50)
+다음_주기에_쓸_포화차 = 요청_듀티 - duty
 ```
 
-적분항도 ±0.50으로 제한합니다. 과전류는 소프트웨어 필터 이전의 ADC 표본으로 판단하며, PWM 주기 내 피크 전류는 별도로 확인합니다. 200 µH에서 정지·무전류일 때 이상적인 초기 전류 상승률은 약 0.06 A/µs입니다.
+첨부 DSP 예제의 `Adc.c`에 있는 `StartCurrentControl()`처럼, 직전 주기의 제한 전·후 출력 차이를 이번 적분에 반영합니다. 예를 들어 요청 듀티가 0.51이고 상한이 0.50이면 다음 주기에 적분에서 `0.005 × 0.01`을 뺍니다. 포화차가 0이면 전류 오차만 적분합니다. 보정 비율 0.005는 현재 이득과 주기로 계산한 `(Ki/Kp) × 50 µs`이며, 정지하면 적분과 포화차를 모두 0으로 초기화합니다.
+
+과전류는 소프트웨어 필터 이전의 ADC 표본으로 판단하며, PWM 주기 내 피크 전류는 별도로 확인합니다. 200 µH에서 정지·무전류일 때 이상적인 초기 전류 상승률은 약 0.06 A/µs입니다.
 
 ## 실제 사양을 알게 되면
 

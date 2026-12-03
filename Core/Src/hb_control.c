@@ -14,6 +14,7 @@ static void stop_output(HB_Control *c)
     c->duty = 0.0f;
     c->reference_A = 0.0f;
     c->integrator = 0.0f;
+    c->saturation_error_duty = 0.0f;
 }
 
 void HB_Control_Init(HB_Control *c, uint32_t hardware_verified)
@@ -22,15 +23,57 @@ void HB_Control_Init(HB_Control *c, uint32_t hardware_verified)
     *c = initial;
     c->state = HB_STATE_SENSOR_SETTLE;
     c->offset_count = (float)HB_ADC_MAX_COUNT * 0.5f;
-    c->offset_min = HB_ADC_MAX_COUNT;
     c->hardware_verified = hardware_verified != 0U ? 1U : 0U;
 }
 
 void HB_Control_Trip(HB_Control *c, uint32_t faults)
 {
+    if (c->faults == 0U && faults != 0U) {
+        c->fault_adc_raw = c->adc_raw;
+    }
     c->faults |= faults;
     c->state = HB_STATE_FAULT;
     stop_output(c);
+}
+
+static void collect_offset(HB_Control *c, uint16_t raw)
+{
+    if (c->phase_count == 0U) {
+        c->offset_attempt++;
+        c->offset_sum = 0U;
+        c->offset_min = raw;
+        c->offset_max = raw;
+    }
+    c->offset_sum += raw;
+    if (raw < c->offset_min) c->offset_min = raw;
+    if (raw > c->offset_max) c->offset_max = raw;
+    if (++c->phase_count < HB_OFFSET_SAMPLES) return;
+
+    c->offset_count = (float)c->offset_sum / (float)HB_OFFSET_SAMPLES;
+    if (c->offset_count < (float)HB_OFFSET_MIN_COUNT ||
+        c->offset_count > (float)HB_OFFSET_MAX_COUNT) {
+        HB_Control_Trip(c, HB_FAULT_OFFSET);
+        return;
+    }
+    const uint32_t span = c->offset_max - c->offset_min;
+    if (span > HB_OFFSET_MAX_SPAN_COUNT) {
+        /* 평균이 정상이고 첫 회차 양 끝의 편차도 작을 때만, 출력 OFF 상태로
+         * 새 표본 1024개를 한 번 더 수집합니다. 두 회차의 표본은 섞지 않습니다. */
+        const float retry_deviation_count = HB_OFFSET_RETRY_DEVIATION_A
+            * HB_SENSOR_SENSITIVITY_V_A * (float)HB_ADC_MAX_COUNT / HB_ADC_VREF_V;
+        if (c->offset_attempt == 1U &&
+            c->offset_count - (float)c->offset_min <= retry_deviation_count &&
+            (float)c->offset_max - c->offset_count <= retry_deviation_count) {
+            c->rejected_span_count = span;
+            c->phase_count = 0U;
+            return;
+        }
+        HB_Control_Trip(c, HB_FAULT_OFFSET);
+        return;
+    }
+    c->calibrated = 1U;
+    c->phase_count = 0U;
+    c->state = HB_STATE_IDLE;
 }
 
 void HB_Control_Step(HB_Control *c, uint16_t raw,
@@ -56,21 +99,7 @@ void HB_Control_Step(HB_Control *c, uint16_t raw,
         return;
     }
     if (c->state == HB_STATE_OFFSET_CALIBRATION) {
-        /* 실제 0 A에서 1024개 ADC값을 평균합니다. 1.65 V/2048을 고정 영점으로 쓰지 않습니다. */
-        c->offset_sum += raw;
-        if (raw < c->offset_min) c->offset_min = raw;
-        if (raw > c->offset_max) c->offset_max = raw;
-        if (++c->phase_count < HB_OFFSET_SAMPLES) return;
-        c->offset_count = (float)c->offset_sum / (float)HB_OFFSET_SAMPLES;
-        if (c->offset_count < (float)HB_OFFSET_MIN_COUNT ||
-            c->offset_count > (float)HB_OFFSET_MAX_COUNT ||
-            c->offset_max - c->offset_min > HB_OFFSET_MAX_SPAN_COUNT) {
-            HB_Control_Trip(c, HB_FAULT_OFFSET);
-            return;
-        }
-        c->calibrated = 1U;
-        c->phase_count = 0U;
-        c->state = HB_STATE_IDLE;
+        collect_offset(c, raw);
         return;
     }
 
@@ -154,16 +183,16 @@ void HB_Control_Step(HB_Control *c, uint16_t raw,
     c->reference_A += clamp(command_A - c->reference_A, -slew, slew);
     /* 전류 지령과 피드백은 부호를 유지하고, PI는 선택한 방향의 듀티 크기를 계산합니다. */
     const float error = (float)c->drive_direction * (c->reference_A - c->filtered_A);
-    /* 적분 후보 [duty] = 이전 적분 + Ki[duty/(A*s)] * 오차[A] * 주기[s]. */
-    const float candidate_i = clamp(c->integrator + HB_PI_KI_DUTY_PER_A_S
-                                   * error * ts, -HB_DUTY_MAX, HB_DUTY_MAX);
-    const float candidate_u = HB_PI_KP_DUTY_PER_A * error + candidate_i;
-    /* Anti-windup: 듀티 상/하한을 더 벗어나게 만드는 방향으로는 적분하지 않습니다. */
-    if (!((candidate_u > HB_DUTY_MAX && error > 0.0f) ||
-          (candidate_u < 0.0f && error < 0.0f))) {
-        c->integrator = candidate_i;
-    }
-    /* 최종 PI 출력 = Kp*오차 + 적분항, 0~50% 범위로 제한해 App에 전달합니다. */
-    c->duty = clamp(HB_PI_KP_DUTY_PER_A * error + c->integrator,
-                    0.0f, HB_DUTY_MAX);
+    /* 이전 주기에 듀티 한계를 벗어난 양을 적분항에서 되돌립니다.
+     * 주기당 보정 비율은 (Ki/Kp)*Ts이며 현재 설정에서 0.005입니다.
+     * 한 주기에 잔차의 100%까지만 보정하며, Kp=0인 적분 제어에서는 전량 보정합니다. */
+    const float tracking_fraction = HB_PI_KP_DUTY_PER_A > 0.0f
+        ? clamp(HB_PI_KI_DUTY_PER_A_S * ts / HB_PI_KP_DUTY_PER_A, 0.0f, 1.0f)
+        : 1.0f;
+    const float integral_step = HB_PI_KI_DUTY_PER_A_S * error * ts
+                              - tracking_fraction * c->saturation_error_duty;
+    c->integrator = clamp(c->integrator + integral_step, -HB_DUTY_MAX, HB_DUTY_MAX);
+    const float requested_duty = HB_PI_KP_DUTY_PER_A * error + c->integrator;
+    c->duty = clamp(requested_duty, 0.0f, HB_DUTY_MAX);
+    c->saturation_error_duty = requested_duty - c->duty;
 }

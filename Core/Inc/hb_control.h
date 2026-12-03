@@ -36,17 +36,21 @@ typedef struct {
     uint32_t offset_sum;        /* 영점 평균 계산용 ADC 합계 [count]. */
     uint32_t offset_min;        /* 영점 수집 중 최소 ADC값 [count]. */
     uint32_t offset_max;        /* 영점 수집 중 최대 ADC값 [count]. */
+    uint32_t offset_attempt;    /* 표본 수집을 시작한 영점 보정 회차. 0=시작 전, 1=최초, 2=재측정. */
+    uint32_t rejected_span_count; /* 재측정을 요청한 첫 회차의 최대값-최소값 [count]. */
     uint32_t calibrated;        /* 1=무전류 영점 보정 완료. */
     uint32_t hardware_verified; /* 1=출력 허용 설정. 실제 파형을 자동 측정한 결과가 아닙니다. */
     uint32_t saw_idle_run_low;  /* 보정 후 run=0을 한 번 확인했는지: 부팅 중 run=1 자동 기동 방지. */
     uint32_t gates_enabled;     /* 출력 허용 요청. 실제 MOE/게이트 입력은 App이 적용합니다. */
     int32_t drive_direction;    /* +1: CCR1, -1: CCR2, 0: 대기. 명시적인 run=0까지 방향을 기억합니다. */
     uint16_t adc_raw;           /* 이번 ADC 원시 측정값 [count]. */
+    uint16_t fault_adc_raw;     /* 첫 오류가 기록될 때의 최근 ADC값. 표본 수신 전에는 0. */
     float offset_count;        /* 전류 0 A에 해당하는 ADC 평균값 [count]. */
     float current_A;           /* 영점/감도로 환산한 전류 [A], 소프트웨어 필터 전. */
     float filtered_A;          /* PI 피드백용으로 필터링한 전류 [A]. */
     float reference_A;         /* 변화율 제한을 적용한 내부 전류 지령 [A]. */
     float integrator;          /* Ki가 적용된 누적 듀티 보정량 [duty], 제한 범위 내 유지. */
+    float saturation_error_duty; /* 이전 PI 출력의 제한 전 듀티 - 제한 후 듀티. 다음 적분 보정에 사용. */
     float duty;                /* 계산된 듀티비. 0~HB_DUTY_MAX이며 관측된 실제 펄스폭은 아닙니다. */
 } HB_Control;
 

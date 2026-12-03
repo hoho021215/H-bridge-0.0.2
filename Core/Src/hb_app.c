@@ -41,6 +41,11 @@ static void publish_status(void)
     hb_status.filtered_A = control.filtered_A;
     hb_status.reference_A = control.reference_A;
     hb_status.duty = control.duty;
+    hb_status.offset_attempt = control.offset_attempt;
+    hb_status.offset_min_count = control.offset_min;
+    hb_status.offset_max_count = control.offset_max;
+    hb_status.rejected_span_count = control.rejected_span_count;
+    hb_status.fault_adc_raw = control.fault_adc_raw;
 }
 
 static void trip(uint32_t cause)

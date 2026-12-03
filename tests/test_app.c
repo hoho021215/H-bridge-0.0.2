@@ -121,6 +121,32 @@ static void request_start(void)
     sample(2048U);
 }
 
+static void finish_sensor_settle(void)
+{
+    for (unsigned k = 0; k < HB_SENSOR_SETTLE_SAMPLES; ++k) sample(2041U);
+    assert(hb_status.state == HB_STATE_OFFSET_CALIBRATION);
+    assert(hb_status.offset_attempt == 0U);
+    assert(hb_status.offset_min_count == 0U && hb_status.offset_max_count == 0U);
+    assert(hb_status.rejected_span_count == 0U);
+}
+
+/* Put the second extreme in the last sample so the diagnostics can be
+ * checked both during collection and just after the window decision. */
+static void offset_window(unsigned attempt, uint16_t low, uint16_t middle, uint16_t high)
+{
+    sample(low);
+    assert(hb_status.offset_attempt == attempt);
+    assert(hb_status.offset_min_count == low && hb_status.offset_max_count == low);
+    for (unsigned k = 1U; k < HB_OFFSET_SAMPLES - 1U; ++k) {
+        sample(middle);
+        assert(hb_status.gates_enabled == 0U && moe() == 0U);
+    }
+    assert(hb_status.calibrated == 0U && hb_status.faults == 0U);
+    assert(hb_status.offset_min_count == low && hb_status.offset_max_count == middle);
+    sample(high);
+    assert(hb_status.gates_enabled == 0U && moe() == 0U);
+}
+
 static void check_latched(uint32_t cause)
 {
     assert((hb_status.faults & cause) != 0U);
@@ -167,6 +193,55 @@ int main(int argc, char **argv)
         assert((TIM1->CCER & 0x55U) == 0x55U); /* Four connected outputs enabled,
                                               * all still gated off by MOE. */
         calibrate();
+    } else if (strcmp(name, "offset_retry") == 0 || strcmp(name, "offset_retry_fault") == 0) {
+        hb_request.current_A = 0.2f;
+        hb_request.run = 1U; /* A held start request must not arm during or after the retry. */
+        finish_sensor_settle();
+        offset_window(1U, 2005U, 2041U, 2083U);
+        assert(hb_status.state == HB_STATE_OFFSET_CALIBRATION);
+        assert(hb_status.calibrated == 0U && hb_status.faults == 0U);
+        assert(hb_status.rejected_span_count == 78U);
+        if (strcmp(name, "offset_retry") == 0) {
+            offset_window(2U, 2056U, 2056U, 2056U);
+            assert(hb_status.offset_count == 2056.0f && hb_status.calibrated == 1U);
+            sample(2056U);
+            assert(hb_status.state == HB_STATE_IDLE && hb_status.faults == 0U);
+            assert(hb_status.gates_enabled == 0U && moe() == 0U);
+        } else {
+            offset_window(2U, 2005U, 2041U, 2083U);
+            assert(hb_status.offset_min_count == 2005U && hb_status.offset_max_count == 2083U);
+            assert(hb_status.calibrated == 0U && hb_status.faults == HB_FAULT_OFFSET);
+            check_latched(HB_FAULT_OFFSET);
+        }
+        assert(hb_status.offset_attempt == 2U && hb_status.rejected_span_count == 78U);
+    } else if (strcmp(name, "offset_wide_fault") == 0 || strcmp(name, "offset_mean_fault") == 0) {
+        finish_sensor_settle();
+        if (strcmp(name, "offset_wide_fault") == 0) {
+            /* Same 78-count span as above, but one extreme is 72 counts above the mean. */
+            offset_window(1U, 2035U, 2041U, 2113U);
+        } else {
+            /* Individually mild excursions must not allow a retry of an out-of-range mean. */
+            offset_window(1U, 1680U, 1720U, 1760U);
+        }
+        assert(hb_status.faults == HB_FAULT_OFFSET && hb_status.calibrated == 0U);
+        assert(hb_status.offset_attempt == 1U && hb_status.rejected_span_count == 0U);
+        check_latched(HB_FAULT_OFFSET);
+    } else if (strcmp(name, "rail_snapshot") == 0) {
+        sample(111U);
+        assert(hb_status.faults == HB_FAULT_ADC_RAIL && hb_status.fault_adc_raw == 111U);
+        assert(hb_status.offset_attempt == 0U && hb_status.calibrated == 0U);
+        check_latched(HB_FAULT_ADC_RAIL); /* Feeds 2048 after the fault. */
+        HAL_ADC_ErrorCallback(&hadc1);
+        assert(hb_status.faults == (HB_FAULT_ADC_RAIL | HB_FAULT_ADC_DRIVER));
+        assert(hb_status.adc_raw == 2048U && hb_status.fault_adc_raw == 111U);
+    } else if (strcmp(name, "polarity_snapshot") == 0) {
+        calibrate();
+        request_start();
+        assert(moe() != 0U);
+        sample(1990U); /* Negative raw current below -0.2 A for a positive request. */
+        assert(hb_status.faults == HB_FAULT_CURRENT_POLARITY && hb_request.run == 0U);
+        check_latched(HB_FAULT_CURRENT_POLARITY);
+        assert(hb_status.adc_raw == 2048U && hb_status.fault_adc_raw == 1990U);
     } else if (strcmp(name, "guard") == 0) {
         calibrate();
         request_start();
