@@ -50,7 +50,7 @@ static void test_faults(void)
     HB_Control_Step(&c, 2048U, 0.0f, 0U);
     assert(c.state == HB_STATE_FAULT); /* Stays latched. */
     calibrate(&c, 1U);
-    HB_Control_Step(&c, 2400U, 0.1f, 1U);
+    HB_Control_Step(&c, 2421U, 0.1f, 1U); /* +373 counts, just above 1.5 A. */
     assert(c.faults == HB_FAULT_OVERCURRENT && c.gates_enabled == 0U);
     calibrate(&c, 1U);
     HB_Control_Step(&c, 1980U, 0.1f, 1U);
@@ -59,7 +59,7 @@ static void test_faults(void)
     HB_Control_Step(&c, 2116U, -0.1f, 1U);
     assert(c.faults == HB_FAULT_CURRENT_POLARITY && c.gates_enabled == 0U);
     calibrate(&c, 1U);
-    HB_Control_Step(&c, 1696U, -0.1f, 1U);
+    HB_Control_Step(&c, 1675U, -0.1f, 1U); /* -373 counts. */
     assert(c.faults == HB_FAULT_OVERCURRENT && c.gates_enabled == 0U);
     const float invalid[] = {-HB_CURRENT_COMMAND_MAX_A - 0.1f, HB_CURRENT_COMMAND_MAX_A + 0.1f,
                              NAN, INFINITY, -INFINITY};
@@ -87,8 +87,8 @@ static void test_saturation(int direction)
     HB_Control c;
     calibrate(&c, 1U);
     const float command = (float)direction * HB_CURRENT_COMMAND_MAX_A;
-    const uint16_t high_current = (uint16_t)(2048 + direction * 199); /* ~0.80 A in the drive direction. */
-    for (unsigned k = 0; k < 40000U; ++k)
+    const uint16_t high_current = (uint16_t)(2048 + direction * 310); /* ~1.25 A in the drive direction. */
+    for (unsigned k = 0; k < 50000U; ++k)
         HB_Control_Step(&c, 2048U, command, 1U);
     assert(c.drive_direction == direction && c.duty == HB_DUTY_MAX);
     assert(c.saturation_error_duty > 0.0f && fabsf(c.integrator) <= HB_DUTY_MAX);
@@ -156,12 +156,63 @@ static void test_averaged_motor_model(double resistance, int direction)
            resistance, command, direction * first, direction * current);
 }
 
+static void test_command_limits(void)
+{
+    HB_Control c;
+    calibrate(&c, 1U);
+    const HB_Control idle = c;
+    const float bad_limits[] = {0.0f, -0.1f, NAN, INFINITY, -INFINITY};
+    for (unsigned k = 0; k < sizeof(bad_limits) / sizeof(bad_limits[0]); ++k) {
+        c = idle;
+        HB_Control_StepLimited(&c, 2048U, HB_MODE_DUTY, 0.25f, 1U, bad_limits[k], 1.0f);
+        assert(c.faults == HB_FAULT_COMMAND && c.gates_enabled == 0U);
+        c = idle;
+        HB_Control_StepLimited(&c, 2048U, HB_MODE_DUTY, 0.25f, 1U, 0.5f, bad_limits[k]);
+        assert(c.faults == HB_FAULT_COMMAND && c.gates_enabled == 0U);
+    }
+    c = idle;
+    HB_Control_StepLimited(&c, 2048U, HB_MODE_DUTY, 0.25f, 1U, 0.901f, 1.0f);
+    assert(c.faults == HB_FAULT_COMMAND && c.gates_enabled == 0U);
+    c = idle;
+    HB_Control_StepLimited(&c, 2048U, HB_MODE_DUTY, 0.25f, 1U, 0.5f, 1.501f);
+    assert(c.faults == HB_FAULT_COMMAND && c.gates_enabled == 0U);
+
+    const float bad_voltages[] = {10.81f, -10.81f, NAN, INFINITY, -INFINITY};
+    for (unsigned k = 0; k < sizeof(bad_voltages) / sizeof(bad_voltages[0]); ++k) {
+        c = idle;
+        HB_Control_StepMode(&c, 2048U, HB_MODE_VOLTAGE, bad_voltages[k], 1U);
+        assert(c.faults == HB_FAULT_COMMAND && c.gates_enabled == 0U);
+    }
+    puts("PASS invalid voltage and live limit inputs stop the drive");
+}
+
+static void test_live_limits(uint32_t mode, float command)
+{
+    HB_Control c;
+    calibrate(&c, 1U);
+    for (unsigned k = 0; k < HB_PWM_HZ; ++k) {
+        HB_Control_StepLimited(&c, 2048U, mode, command, 1U, 0.25f, 0.8f);
+        assert(c.faults == 0U && c.duty <= 0.25f);
+    }
+    assert(c.state == HB_STATE_RUNNING && c.duty == 0.25f);
+    HB_Control_StepLimited(&c, 2048U, mode, command, 1U, 0.10f, 0.8f);
+    assert(c.duty == 0.10f && fabsf(c.integrator) <= 0.10f);
+    const uint16_t trip_raw = command > 0.0f ? 2260U : 1836U; /* ±0.85 A. */
+    HB_Control_StepLimited(&c, trip_raw, mode, command, 1U, 0.10f, 0.8f);
+    assert(c.faults == HB_FAULT_OVERCURRENT && c.gates_enabled == 0U && c.duty == 0.0f);
+}
+
 int main(void)
 {
     test_calibration_and_interlock();
     test_faults();
     test_saturation(1);
     test_saturation(-1);
+    test_command_limits();
+    test_live_limits(HB_MODE_CURRENT, -0.75f);
+    test_live_limits(HB_MODE_DUTY, 0.75f);
+    test_live_limits(HB_MODE_VOLTAGE, -9.0f);
+    puts("PASS live duty and current ceilings in current, duty and voltage modes");
     const double resistances[] = {0.8, HB_ASSUMED_MOTOR_R_OHM, 2.0};
     for (unsigned k = 0; k < sizeof(resistances) / sizeof(resistances[0]); ++k) {
         test_averaged_motor_model(resistances[k], 1);

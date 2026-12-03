@@ -1,10 +1,10 @@
-# H-bridge 0.0.2 — STM32 전류제어
+# H-bridge 0.0.2 — STM32 브러시 DC 모터 제어
 
-Hbridge PCB와 **NUCLEO-F303ZE**로 **12 V 브러시 DC 모터의 양방향 전류**를 제어합니다. 양수 지령은 TIM1 CH1 쪽, 음수 지령은 CH2 쪽을 PWM으로 구동합니다.
+Hbridge PCB와 **NUCLEO-F303ZE**로 **12 V 브러시 DC 모터**를 양방향으로 구동합니다. 전류 PI, 고정 듀티, 평균 전압 지령 중 한 가지를 선택합니다. 양수 지령은 TIM1 CH1 쪽, 음수 지령은 CH2 쪽을 PWM으로 구동합니다.
 
 회로의 UCC21331CDR 두 개에 **4개 독립 게이트 입력**을 제공합니다. TIM1 상보 PWM·1 µs dead time, 20 kHz ADC 동기 측정, TMCS1108A3B 영점 보정, 지령 ramp, PI anti-windup, 부트스트랩 충전, 소프트웨어 과전류·ADC 중단 감시를 포함합니다. 정지 시 MOE를 해제해 네 입력을 LOW로 합니다.
 
-기본 `HB_HARDWARE_VERIFIED=0` 빌드는 센서 측정과 영점 보정을 수행하고 출력을 차단합니다. 실제 보드의 구동 파형은 검증 전입니다. 평균 RL 시험 모델에 측정 인덕턴스 **200 µH**와 저항 범위 **0.8~2.0 Ω**의 임시 대표값 **1.4 Ω**을 사용합니다. 전류 지령 범위는 **−0.5~+0.5 A**, 소프트웨어 과전류 차단 기준은 필터 전 ADC 측정 전류의 절댓값 **1 A 초과**입니다. [첫 시험 절차](docs/BRINGUP_KO.md) · [모터 모델 가정](docs/MOTOR_ASSUMPTIONS_KO.md)
+기본 `HB_HARDWARE_VERIFIED=0` 빌드는 센서 측정과 영점 보정을 수행하고 출력을 차단합니다. 실제 보드의 구동 파형은 검증 전입니다. 평균 RL 시험 모델에 측정 인덕턴스 **200 µH**와 저항 범위 **0.8~2.0 Ω**의 임시 대표값 **1.4 Ω**을 사용합니다. 모터 정격 전류는 미확인입니다. **±1.0 A 전류 지령**과 **1.5 A 소프트웨어 차단**은 임시 시험 상한입니다. [첫 시험 절차](docs/BRINGUP_KO.md) · [모터 모델 가정](docs/MOTOR_ASSUMPTIONS_KO.md)
 
 ## 먼저 읽을 문서
 
@@ -66,8 +66,13 @@ CubeIDE Live Expressions에 `hb_request`와 `hb_status`를 추가합니다. 영�
 
 | `hb_request.mode` | 운전 중 바꿀 지령 | 허용 범위 |
 |---|---|---|
-| 0 (`HB_MODE_CURRENT`) | `hb_request.current_A`, 전류 PI가 듀티를 조절 | −0.5~+0.5 A |
-| 1 (`HB_MODE_DUTY`) | `hb_request.duty`, 부호로 방향을 선택하고 크기를 직접 적용 | −0.50~+0.50 (−50~+50%) |
+| 0 (`HB_MODE_CURRENT`) | `hb_request.current_A`, 전류 PI가 듀티를 조절 | −1.0~+1.0 A |
+| 1 (`HB_MODE_DUTY`) | `hb_request.duty`, 부호로 방향을 선택하고 크기를 직접 적용 | −0.90~+0.90 |
+| 2 (`HB_MODE_VOLTAGE`) | `hb_request.voltage_V`, 평균 전압 지령을 버스 전압 설정값으로 나눠 듀티 계산 | 12 V 버스 설정에서 −10.8~+10.8 V |
+
+세 지령값을 각각 저장하고 `mode`로 사용할 지령을 선택합니다. 세 모드 모두 `hb_request.duty_limit`(기본 0.90)으로 출력 듀티 크기를 제한하고, 필터 전 측정 전류의 절댓값이 `hb_request.current_limit_A`(기본 1.5 A)를 넘으면 오류 4로 출력을 차단합니다. 각 제한값은 0보다 크고 기본값 이하여야 합니다.
+
+예를 들어 `mode=2`, `voltage_V=2.4`, `duty_limit=0.15`, `current_limit_A=0.5`를 함께 지정하면 12 V 기준 요청 듀티는 20%, 적용 듀티는 15%입니다. 이때 이상적인 평균 전압은 1.8 V이고, 측정 전류의 절댓값이 0.5 A를 초과하면 정지합니다. 실제 전력단을 사용할 때는 측정한 버스 전압에 맞춰 `hb_config.h`의 `HB_BUS_V`를 설정합니다. 모터 단자 전압은 데드타임·전압 강하·전원 변동에 따라 달라집니다.
 
 **전류 제어**는 다음 순서로 시작합니다.
 

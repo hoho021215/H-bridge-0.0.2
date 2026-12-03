@@ -141,7 +141,7 @@ static void MX_TIM1_Init(void)
     if (HAL_TIM_PWM_ConfigChannel(&htim1, &output, TIM_CHANNEL_1) != HAL_OK) Error_Handler();
     if (HAL_TIM_PWM_ConfigChannel(&htim1, &output, TIM_CHANNEL_2) != HAL_OK) Error_Handler();
     output.OCMode = TIM_OCMODE_PWM2;
-    /* CH4는 외부 핀 없이 주기 시작 후 37.5 us에 ADC를 시작하는 내부 신호입니다. */
+    /* CH4의 초기 ADC 트리거는 37.5 us이며, 구동 중에는 hb_app.c가 듀티에 맞춰 갱신합니다. */
     output.Pulse = HB_ADC_SAMPLE_COMPARE;
     if (HAL_TIM_PWM_ConfigChannel(&htim1, &output, TIM_CHANNEL_4) != HAL_OK) Error_Handler();
 

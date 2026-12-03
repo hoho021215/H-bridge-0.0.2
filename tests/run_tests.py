@@ -19,6 +19,7 @@ COMMON_CASES = [
     "duty_guard", "duty_invalid_positive", "duty_invalid_negative",
     "duty_invalid_nan", "duty_invalid_pos_inf", "duty_invalid_neg_inf",
     "duty_invalid_mode", "duty_invalid_mode_max",
+    "voltage_positive", "voltage_negative",
 ]
 
 DUTY_VERIFIED_CASES = [

@@ -62,7 +62,7 @@ Mode 화면에서 `Internal Clock`, `PWM Generation CH1 CH1N`, `PWM Generation C
 | CH1/CH2 output idle state | Reset/LOW |
 | CH1N/CH2N idle state | Reset/LOW |
 | Fast Mode | Disable |
-| CH4 Mode / Pulse | PWM mode 2 / 2700 |
+| CH4 Mode / 초기 Pulse | PWM mode 2 / 2700 (운전 중 펌웨어가 적용 듀티에 맞춰 갱신) |
 | Master Output Trigger (TRGO) | OC4REF |
 | TRGO2 / Master-Slave | Reset / Disable |
 
@@ -77,7 +77,7 @@ Break and Dead Time에서는 다음과 같이 설정합니다.
 | Automatic Output (AOE) | Disable |
 | Break 1, Break 2 | Disable — 제공 PCB에 연결된 fault/break 선 없음 |
 
-`72 MHz / 3600 = 20 kHz`, 주기는 50 µs입니다. CKD=DIV1, DTG=72는 직접 선형 구간이므로 dead time은 `72/72 MHz = 1 µs`입니다. CH1/CH2의 compare preload도 활성화하여 계산된 듀티를 다음 update부터 적용합니다. App에서 명시적으로 설정합니다.
+`72 MHz / 3600 = 20 kHz`, 주기는 50 µs입니다. CKD=DIV1, DTG=72는 직접 선형 구간이므로 dead time은 `72/72 MHz = 1 µs`입니다. App이 CH1·CH2·CH4의 compare preload를 설정해 PWM 듀티와 해당 ADC 측정 시점을 같은 update에서 적용합니다.
 
 C 코드의 `HB_DEADTIME_TICKS`는 `Core/Inc/main.h`의 USER CODE Private defines에서만 정의합니다. CubeMX가 main.h를 새로 만들면 [통합 안내](INTEGRATION_KO.md)에 따라 이 정의를 추가합니다. CubeMX Dead Time 설정과 이 상수는 동일해야 하며, App의 초기 설정 검사가 둘의 불일치를 거부합니다.
 
@@ -105,9 +105,14 @@ Center-aligned로 변경하면 샘플·update 횟수와 제어 주기가 달라�
 
 NVIC → `ADC1 and ADC2 global interrupt`를 Enable, Preemption Priority 1, Subpriority 0으로 둡니다. `System tick timer`(SysTick)의 Preemption Priority는 3, Subpriority는 0으로 둡니다. HAL의 SysTick 주기는 1 ms입니다. TIM1 update/compare interrupt와 DMA interrupt는 이번 루프에 필요하지 않습니다.
 
-CH4 PWM2의 OC4REF는 CNT=2700에서 상승하므로 ADC는 주기 시작 후 **37.5 µs**에 시작됩니다. 36 MHz에서 19.5+12.5 cycles 변환 시간은 약 0.89 µs입니다. 최대 듀티 50%에서는 양방향 모두 PWM을 내는 다리의 상측 FET이 꺼진 뒤 직렬 센서로 전류를 측정합니다.
+CH4 PWM2의 OC4REF 상승 에지에서 ADC를 시작합니다. 펌웨어는 PWM에 쓴 비교값을 기준으로 스위칭 에지에서 떨어진 시점을 선택합니다.
 
-이 샘플은 OFF 구간의 순간 전류입니다. PWM 평균 전류나 FOC의 Iq와 동일한 값으로 간주하지 않습니다. 센서 지연과 R13/C20 필터를 고려해 실측으로 시점을 확인해야 합니다. ADC ISR의 계산·HAL 처리까지 다음 update 전에 끝나야 하며 실측 실행 시간은 아직 확인하지 않았습니다.
+| PWM 비교값 (적용 듀티) | CCR4 | PWM 주기 시작 후 | 모터 직렬 전류 측정 구간 |
+|---|---|---|---|
+| 0~1800 (50% 이하) | 2700 | 37.5 µs | 상측 OFF 구간 |
+| 1801~3240 (50% 초과~90%) | 900 | 12.5 µs | 상측 ON 구간 |
+
+같은 위상에서는 50 µs마다 측정합니다. 50% 경계를 위로 넘으면 두 표본 간격이 한 번 25 µs로 줄고, 아래로 넘으면 한 번 75 µs가 됩니다. PWM 주기는 계속 50 µs입니다. 36 MHz에서 19.5+12.5 cycles 변환 시간은 약 0.89 µs이며, 트리거에서 다음 타이머 update까지 남은 시간은 최소 12.5 µs입니다. 센서·R13/C20에 따른 지연과 ADC·ISR 실행 시간은 실측으로 확인합니다. 표본은 해당 위상의 순간 전류이며 주기 평균·최댓값은 별도 계측이 필요합니다.
 
 ## 6. 초기화·시작 코드 확인
 

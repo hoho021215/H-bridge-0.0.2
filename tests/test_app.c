@@ -166,6 +166,7 @@ static void assert_outputs_off(void)
 {
     assert(moe() == 0U && hb_status.gates_enabled == 0U);
     assert(TIM1->CCR1 == 0U && TIM1->CCR2 == 0U);
+    assert(TIM1->CCR4 == HB_ADC_TRIGGER_TICKS);
     assert(hb_status.duty == 0.0f && hb_status.faults == 0U);
 }
 
@@ -198,6 +199,10 @@ static void assert_duty_compare(float signed_duty)
     assert(hb_status.reference_A == 0.0f); /* Open loop does not reuse the current ramp. */
     assert(TIM1->CCR1 == (signed_duty > 0.0f ? expected : 0U));
     assert(TIM1->CCR2 == (signed_duty < 0.0f ? expected : 0U));
+    assert((TIM1->CR1 & TIM_CR1_UDIS) == 0U);
+    const uint32_t phase = expected > HB_PWM_PERIOD_TICKS / 2U
+        ? HB_ADC_ON_TRIGGER_TICKS : HB_ADC_TRIGGER_TICKS;
+    assert(TIM1->CCR4 == phase);
 }
 
 static void hold_interlock(unsigned samples)
@@ -231,7 +236,7 @@ static void fixed_duty_case(const char *name)
         else if (strcmp(name, "duty_invalid_nan") == 0) hb_request.duty = NAN;
         else if (strcmp(name, "duty_invalid_pos_inf") == 0) hb_request.duty = INFINITY;
         else if (strcmp(name, "duty_invalid_neg_inf") == 0) hb_request.duty = -INFINITY;
-        else if (strcmp(name, "duty_invalid_mode") == 0) hb_request.mode = HB_MODE_DUTY + 1U;
+        else if (strcmp(name, "duty_invalid_mode") == 0) hb_request.mode = HB_MODE_VOLTAGE + 1U;
         else if (strcmp(name, "duty_invalid_mode_max") == 0) hb_request.mode = UINT32_MAX;
         else assert(!"Unknown invalid-duty test case");
         sample(2048U);
@@ -279,9 +284,12 @@ static void fixed_duty_case(const char *name)
         assert_duty_compare(initial); /* Mailbox write alone does not touch PWM. */
         sample(2048U);
         assert_duty_compare(updated);
-        hb_request.duty = initial > 0.0f ? HB_DUTY_MAX : -HB_DUTY_MAX;
-        sample(2048U);
-        assert_duty_compare(initial > 0.0f ? HB_DUTY_MAX : -HB_DUTY_MAX);
+        const float duty_sweep[] = {0.50f, 0.501f, HB_DUTY_MAX, 0.50f, HB_DUTY_MAX};
+        for (unsigned k = 0; k < sizeof duty_sweep / sizeof duty_sweep[0]; ++k) {
+            hb_request.duty = initial > 0.0f ? duty_sweep[k] : -duty_sweep[k];
+            sample(2048U);
+            assert_duty_compare(hb_request.duty);
+        }
         hb_request.run = 0U;
         sample(2048U);
         assert_outputs_off();
@@ -350,10 +358,12 @@ static void fixed_duty_case(const char *name)
         finish_bootstrap();
         assert_duty_compare(0.25f);
     } else if (strcmp(name, "duty_overcurrent") == 0) {
-        sample(2400U); /* ~+1.42 A: fixed duty must retain raw overcurrent protection. */
+        sample(2420U); /* Within 1.5 A. */
+        assert(hb_status.faults == 0U && moe() != 0U);
+        sample(2421U); /* First ADC code above 1.5 A for a 2048-count offset. */
         check_latched(HB_FAULT_OVERCURRENT);
     } else if (strcmp(name, "duty_negative_overcurrent") == 0) {
-        sample(1696U); /* ~-1.42 A: absolute protection has no direction exemption. */
+        sample(1675U); /* Absolute current exceeds 1.5 A in the opposite direction. */
         check_latched(HB_FAULT_OVERCURRENT);
     } else if (strcmp(name, "duty_polarity") == 0) {
         sample(1990U); /* ~-0.23 A is opposed to positive duty. */
@@ -371,6 +381,43 @@ static void fixed_duty_case(const char *name)
     } else {
         assert(!"Unknown fixed-duty test case");
     }
+}
+
+static void voltage_case(int direction)
+{
+    calibrate();
+    assert(hb_request.mode == HB_MODE_CURRENT && hb_request.voltage_V == 0.0f);
+    assert(hb_request.duty_limit == 0.90f && hb_request.current_limit_A == 1.5f);
+    hb_request.mode = HB_MODE_VOLTAGE;
+    hb_request.voltage_V = direction * 3.0f;
+    hb_request.current_A = NAN;
+    hb_request.duty = NAN;
+    hb_request.run = 1U;
+    sample(2048U);
+    if (!HB_HARDWARE_VERIFIED) {
+        check_latched(HB_FAULT_NOT_VERIFIED);
+        return;
+    }
+    finish_bootstrap();
+    assert_duty_compare(direction * 0.25f); /* ±3 V / 12 V. */
+    hb_request.voltage_V = direction * 10.8f; /* Use the decimal typed in Live Expressions. */
+    sample(2048U);
+    assert_duty_compare(direction * 0.90f);
+    hb_request.duty_limit = 0.125f;
+    sample(2048U);
+    assert_duty_compare(direction * 0.125f);
+
+    hb_request.duty = direction * 0.5f;
+    hb_request.mode = HB_MODE_DUTY;
+    hold_interlock(HB_BOOTSTRAP_SAMPLES + 1U);
+    hb_request.run = 0U;
+    sample(2048U);
+    request_duty(direction * 0.5f);
+    finish_bootstrap();
+    assert_duty_compare(direction * 0.125f);
+    hb_request.current_limit_A = 0.4f;
+    sample(direction > 0 ? 2168U : 1928U); /* ±0.48 A, beneath hard trip. */
+    check_latched(HB_FAULT_OVERCURRENT);
 }
 
 int main(int argc, char **argv)
@@ -391,7 +438,9 @@ int main(int argc, char **argv)
     if (strcmp(name, "timer_start_failure") == 0) timer_start_result = HAL_ERROR;
     HB_App_Init();
 
-    if (strncmp(name, "duty_", 5U) == 0) {
+    if (strcmp(name, "voltage_positive") == 0 || strcmp(name, "voltage_negative") == 0) {
+        voltage_case(strcmp(name, "voltage_positive") == 0 ? 1 : -1);
+    } else if (strncmp(name, "duty_", 5U) == 0) {
         fixed_duty_case(name);
     } else if (strncmp(name, "bad_", 4U) == 0) {
         assert(hb_status.faults == HB_FAULT_CONFIGURATION);
@@ -406,6 +455,7 @@ int main(int argc, char **argv)
         assert(adc_starts == 1U && timer_starts == 1U && calibrations == 1U);
         assert(moe() == 0U && hb_status.faults == 0U);
         assert(TIM1->CCR4 == HB_ADC_TRIGGER_TICKS);
+        assert((TIM1->CCMR2 & TIM_CCMR2_OC4PE) != 0U);
         assert((TIM1->CCER & 0x55U) == 0x55U); /* Four connected outputs enabled,
                                               * all still gated off by MOE. */
         calibrate();

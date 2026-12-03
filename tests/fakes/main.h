@@ -33,6 +33,7 @@ typedef struct {
 typedef enum { HAL_OK = 0, HAL_ERROR = 1 } HAL_StatusTypeDef;
 
 /* Bit positions follow the pinned STM32F303xE CMSIS header. */
+#define TIM_CR1_UDIS      0x00000002U
 #define TIM_CR1_DIR       0x00000010U
 #define TIM_CR1_CMS       0x00000060U
 #define TIM_CR1_CKD       0x00000300U
@@ -44,6 +45,7 @@ typedef enum { HAL_OK = 0, HAL_ERROR = 1 } HAL_StatusTypeDef;
 #define TIM_CCMR1_CC2S    0x00000300U
 #define TIM_CCMR1_OC1PE   0x00000008U
 #define TIM_CCMR1_OC2PE   0x00000800U
+#define TIM_CCMR2_OC4PE   0x00000800U
 #define TIM_CCMR1_OC1M    0x00010070U
 #define TIM_CCMR1_OC2M    0x01007000U
 #define TIM_CCMR1_OC1M_1  0x00000020U

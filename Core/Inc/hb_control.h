@@ -14,7 +14,8 @@ typedef enum {
 
 typedef enum {
     HB_MODE_CURRENT = 0U,       /* 전류 PI 제어. 지령 단위는 A. */
-    HB_MODE_DUTY = 1U           /* 고정 듀티 제어. 지령은 부호 있는 비율. */
+    HB_MODE_DUTY = 1U,          /* 고정 듀티 제어. 지령은 부호 있는 비율. */
+    HB_MODE_VOLTAGE = 2U        /* 평균 전압 지령 [V]. 설정한 버스 전압으로 듀티 환산. */
 } HB_Mode;
 
 /* 오류 비트 마스크. 여러 원인이 있으면 OR로 함께 기록됩니다. */
@@ -70,6 +71,10 @@ void HB_Control_Step(HB_Control *control, uint16_t adc_raw,
 /* 선택된 모드의 지령으로 같은 보정·보호·기동 절차를 수행합니다. */
 void HB_Control_StepMode(HB_Control *control, uint16_t adc_raw, uint32_t mode,
                          float command, uint32_t run_request);
+/* duty_limit은 출력 듀티 크기 상한, current_limit_A는 필터 전 전류의 차단값입니다. */
+void HB_Control_StepLimited(HB_Control *control, uint16_t adc_raw, uint32_t mode,
+                            float command, uint32_t run_request,
+                            float duty_limit, float current_limit_A);
 /* 오류 비트를 유지하고 출력 허용/지령/적분/듀티를 0으로 초기화합니다. */
 void HB_Control_Trip(HB_Control *control, uint32_t faults);
 #endif

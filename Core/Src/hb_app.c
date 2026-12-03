@@ -7,7 +7,7 @@ extern TIM_HandleTypeDef htim1;
 
 /* 외부에서는 hb_request만 입력하고 hb_status를 확인합니다.
  * 실제 제어 상태와 PWM 갱신은 주로 ADC 인터럽트가 담당합니다. */
-volatile HB_Request hb_request = {.mode = HB_MODE_CURRENT};
+volatile HB_Request hb_request;
 volatile HB_Status hb_status = {0};
 static HB_Control control;
 static volatile uint32_t initialized = 0U;
@@ -22,7 +22,10 @@ static void kill_outputs(void)
     CLEAR_BIT(TIM1->BDTR, TIM_BDTR_MOE);
     TIM1->CCR1 = 0U;
     TIM1->CCR2 = 0U;
-    outputs_armed = 0U;
+    if (outputs_armed != 0U) {
+        TIM1->CCR4 = HB_ADC_TRIGGER_TICKS; /* 정지 후 최초 update에서 영점 측정 위상으로 복귀. */
+        outputs_armed = 0U;
+    }
 }
 
 /* 제어기 내부 값을 디버거/응용 코드가 읽을 상태 변수로 복사합니다. */
@@ -72,7 +75,7 @@ static uint32_t configuration_valid(void)
         && timer_hz == HB_TIMER_CLOCK_HZ
         && TIM1->PSC == 0U && TIM1->ARR == HB_PWM_PERIOD_TICKS - 1U
         && TIM1->RCR == 0U
-        && (TIM1->CR1 & (TIM_CR1_CMS | TIM_CR1_DIR | TIM_CR1_CKD)) == 0U
+        && (TIM1->CR1 & (TIM_CR1_CMS | TIM_CR1_DIR | TIM_CR1_CKD | TIM_CR1_UDIS)) == 0U
         && (TIM1->CR2 & idle_bits) == 0U
         && (TIM1->CCER & polarities) == 0U
         && (TIM1->CCMR1 & (TIM_CCMR1_CC1S | TIM_CCMR1_CC2S)) == 0U
@@ -94,7 +97,7 @@ static uint32_t configuration_valid(void)
         && hadc1.Init.DiscontinuousConvMode == DISABLE
         && hadc1.Init.ExternalTrigConv == ADC_EXTERNALTRIGCONV_T1_TRGO
         && hadc1.Init.ExternalTrigConvEdge == ADC_EXTERNALTRIGCONVEDGE_RISING
-        && HB_DUTY_MAX > 0.0f && HB_DUTY_MAX <= 0.50f
+        && HB_DUTY_MAX > 0.0f && HB_DUTY_MAX <= 0.90f
         && HB_CURRENT_COMMAND_MAX_A > 0.0f
         && HB_SOFTWARE_TRIP_A > HB_CURRENT_COMMAND_MAX_A;
 }
@@ -104,9 +107,13 @@ void HB_App_Init(void)
     /* 부팅 시 출력과 지령을 끈 상태에서 시작하며, run=1을 자동 요청하지 않습니다. */
     kill_outputs();
     HB_Control_Init(&control, HB_HARDWARE_VERIFIED);
-    hb_request = (HB_Request){.mode = HB_MODE_CURRENT};
+    hb_request = (HB_Request){
+        .mode = HB_MODE_CURRENT,
+        .duty_limit = HB_DUTY_MAX,
+        .current_limit_A = HB_SOFTWARE_TRIP_A
+    };
     initialized = 1U;
-    if (configuration_valid() == 0U) {
+    if (control.faults != 0U || configuration_valid() == 0U) {
         trip(HB_FAULT_CONFIGURATION);
         return;
     }
@@ -132,8 +139,9 @@ void HB_App_Init(void)
         return;
     }
 
-    /* compare preload: ISR에서 쓴 듀티를 다음 PWM update부터 적용합니다. */
+    /* CCR1/2 듀티와 CCR4 측정 위상을 같은 PWM update에서 반영합니다. */
     SET_BIT(TIM1->CCMR1, TIM_CCMR1_OC1PE | TIM_CCMR1_OC2PE);
+    SET_BIT(TIM1->CCMR2, TIM_CCMR2_OC4PE);
     /* 상측/하측 출력 채널을 모두 준비하지만 MOE는 아직 OFF로 유지합니다. */
     SET_BIT(TIM1->CCER, TIM_CCER_CC1E | TIM_CCER_CC1NE
                        | TIM_CCER_CC2E | TIM_CCER_CC2NE);
@@ -163,7 +171,7 @@ void HB_App_Init(void)
     }
 }
 
-/* 정상 주기에서는 ADC 완료마다 20 kHz(50 us)로 호출됩니다.
+/* PWM 주기당 1회 ADC 완료 시 호출됩니다. 측정 위상 전환 시 인접 표본 간격은 25 또는 75 us입니다.
  * 측정값 취득 -> 보호/모드에 따른 듀티 계산 -> 실제 PWM 반영 순서입니다. */
 void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
 {
@@ -172,9 +180,25 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
     last_adc_ms = HAL_GetTick();
     /* 한 제어 주기에서 사용할 입력을 각각 한 번 읽습니다. */
     const uint32_t mode = hb_request.mode;
-    const float command = mode == HB_MODE_DUTY ? hb_request.duty : hb_request.current_A;
+    float command;
+    switch (mode) {
+    case HB_MODE_CURRENT:
+        command = hb_request.current_A;
+        break;
+    case HB_MODE_DUTY:
+        command = hb_request.duty;
+        break;
+    case HB_MODE_VOLTAGE:
+        command = hb_request.voltage_V;
+        break;
+    default:
+        command = 0.0f; /* 제어기에서 모드 오류를 기록합니다. */
+        break;
+    }
+    const float duty_limit = hb_request.duty_limit;
+    const float current_limit_A = hb_request.current_limit_A;
     const uint32_t run = hb_request.run;
-    HB_Control_StepMode(&control, raw, mode, command, run);
+    HB_Control_StepLimited(&control, raw, mode, command, run, duty_limit, current_limit_A);
     if (control.gates_enabled == 0U) {
         kill_outputs();
     } else {
@@ -191,8 +215,17 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
         }
         /* 선택된 다리에서 PWM을 출력하고, 반대쪽 다리는 하측 FET을 ON으로 유지합니다. */
         const uint32_t compare = (uint32_t)(control.duty * (float)HB_PWM_PERIOD_TICKS);
-        TIM1->CCR1 = control.drive_direction > 0 ? compare : 0U;
-        TIM1->CCR2 = control.drive_direction < 0 ? compare : 0U;
+        const uint32_t compare_a = control.drive_direction > 0 ? compare : 0U;
+        const uint32_t compare_b = control.drive_direction < 0 ? compare : 0U;
+        /* 듀티가 50%를 넘으면 더 긴 상측 ON 구간에서 전류를 측정합니다.
+         * CCR은 preload이므로 세 개를 쓰는 사이 overflow가 나도 옛 값/새 값이 섞이지 않게 합니다. */
+        const uint32_t sample_tick = compare > HB_PWM_PERIOD_TICKS / 2U
+            ? HB_ADC_ON_TRIGGER_TICKS : HB_ADC_TRIGGER_TICKS;
+        SET_BIT(TIM1->CR1, TIM_CR1_UDIS);
+        TIM1->CCR1 = compare_a;
+        TIM1->CCR2 = compare_b;
+        TIM1->CCR4 = sample_tick;
+        CLEAR_BIT(TIM1->CR1, TIM_CR1_UDIS);
     }
     if (control.faults != 0U) hb_request.run = 0U;
     publish_status();

@@ -18,6 +18,9 @@ hb_request.run
 hb_request.mode
 hb_request.duty
 hb_request.current_A
+hb_request.voltage_V
+hb_request.duty_limit
+hb_request.current_limit_A
 hb_status.state
 hb_status.faults
 hb_status.calibrated
@@ -37,7 +40,7 @@ hb_status.adc_irq_count
 
 `adc_irq_count`는 초당 약 20,000 증가해야 합니다. 기본 guard=0에서 `run=1`과 0이 아닌 지령으로 기동하면 fault `0x10`으로 정지하는 것이 정상입니다. 이 오류를 냈다면 다음 시험 전 MCU를 reset합니다.
 
-## 3. 모터 버스 없이 고정 듀티 파형 확인
+## 3. 모터 버스 없이 개루프 PWM 확인
 
 **DCV1 모터 버스를 물리적으로 분리**하고 1·2단계에서 배선과 센서 측정을 확인합니다. 검증용 빌드는 `hb_config.h`의 `HB_HARDWARE_VERIFIED`를 1로 설정하고 다시 빌드·다운로드합니다. 센서 출력은 PA0에 계속 연결합니다. 고정 듀티 모드에서도 영점 보정, ADC 감시, 과전류·역극성 차단이 동작합니다.
 
@@ -49,7 +52,20 @@ hb_status.adc_irq_count
 
 5% 지령이면 선택한 채널의 비교값은 180이고, 주기 50 µs 중 내부 PWM 기준 펄스는 2.5 µs입니다. TIM1이 상측의 켜지는 에지를 1 µs 늦추므로 정상 운전 중 J1에서 예상하는 상측 HIGH 폭은 약 1.5 µs입니다.
 
-허용 듀티 입력은 **−0.50~+0.50**이며 0은 출력을 끕니다. 고정 듀티에서는 출력 전류가 인가 전압·속도·부하에 따라 달라집니다. 모드나 방향을 바꾸려면 먼저 `run=0`으로 정지합니다. 운전 중 `run=1`을 유지하고 모드나 부호를 바꾸면 출력이 차단되며, 지령이 0을 거쳐 반대 부호가 되어도 명시적인 `run=0`을 기다립니다.
+허용 듀티 입력은 **−0.90~+0.90**이며 0은 출력을 끕니다. 고정 듀티에서는 출력 전류가 인가 전압·속도·부하에 따라 달라집니다. 모드나 방향을 바꾸려면 먼저 `run=0`으로 정지합니다. 운전 중 `run=1`을 유지하고 모드나 부호를 바꾸면 출력이 차단되며, 지령이 0을 거쳐 반대 부호가 되어도 명시적인 `run=0`을 기다립니다.
+
+**전압 지령과 두 제한값을 함께 시험**할 때도 DCV1을 분리한 채 PWM을 관측합니다. 아래 값은 Live Expressions에서 한 항목씩 순서대로 입력합니다.
+
+```c
+hb_request.run = 0;               // IDLE·gates_enabled=0 확인
+hb_request.mode = HB_MODE_VOLTAGE; // Live Expressions에서는 2
+hb_request.voltage_V = 1.2f;       // 12 V 설정에서 요청 듀티 10%
+hb_request.duty_limit = 0.05f;     // 적용할 듀티는 최대 5%
+hb_request.current_limit_A = 0.5f; // 원시 전류 절댓값이 0.5 A 초과 시 정지
+hb_request.run = 1;               // 충전 후 hb_status.duty=0.05 및 A 다리 파형 확인
+```
+
+버스를 연결해 운전할 때 전압 모드는 `voltage_V / HB_BUS_V`로 듀티를 계산합니다. `HB_BUS_V`는 12.0 V로 설정되어 있으며 실제 버스 전압을 측정해 맞출 수 있습니다. 제어기가 피드백하는 전기량은 권선 전류입니다. 전압 지령에서 실제 모터 단자 평균 전압은 계측으로 확인합니다.
 
 ## 4. 전류 제한 전원에서 전류 PI 제어 시험
 
@@ -62,21 +78,23 @@ MOSFET의 gate–source 전압과 bootstrap `VDDA−VSSA`를 적절한 차동/�
 ```c
 hb_request.run = 0;
 hb_request.mode = HB_MODE_CURRENT; // Live Expressions에서는 0 입력
-hb_request.current_A = 0.05f; // 0.05 A부터 시험
+hb_request.duty_limit = 0.10f;     // 예시: 초기 최대 듀티 10%
+hb_request.current_limit_A = 0.5f; // 예시: 원시 전류 차단 0.5 A
+hb_request.current_A = 0.05f;      // 0.05 A부터 시험
 hb_request.run = 1;
 ```
 
 이후 상태는 `3(BOOTSTRAP)` 약 5 ms → `4(RUNNING)`입니다. 지령은 0.5 A/s로 증가합니다. 필요하면 0.1 A, 0.2 A로 단계적으로 올려 `reference_A`, `current_A`, `duty`를 비교합니다. 실제 ADC 값이 노이즈·리플 때문에 지령과 완전히 동일하지는 않습니다.
 
 ```c
-hb_request.run = 0; // 정지: 최대 다음 ADC callback, 정상 상태에서는 약 50 us 이내
+hb_request.run = 0; // 다음 ADC 콜백에서 정지
 ```
 
 정상적인 run 정지는 다음 ADC callback에서 처리합니다. ADC가 중단된 경우 이 시간은 성립하지 않고 SysTick의 별도 timeout을 거칩니다. 전류는 인덕턴스·body diode·부하에 따라 감쇠하므로 입력 LOW가 즉시 권선 전류 0을 의미하지는 않습니다.
 
 방향을 바꾸려면 **`run=0` → 축 정지 확인 → 반대 부호의 전류 지령 → `run=1`** 순서로 실행합니다. `run=1` 상태에서 부호를 바꾸면 출력을 끄고 명시적 `run=0`을 기다립니다. 0 A를 거쳐도 같은 제약이 적용됩니다. 영전류 상태에서도 축은 관성으로 돌 수 있으므로 기동 전에 직접 정지 여부를 확인합니다.
 
-200 µH 모터에서는 PWM 펄스 동안 전류가 빠르게 변할 수 있습니다. ADC는 주기당 한 시점의 순환 전류를 읽으므로 오실로스코프로 PWM 주기 내 피크 전류도 확인합니다.
+200 µH 모터에서는 PWM 펄스 동안 전류가 빠르게 변할 수 있습니다. ADC는 PWM 주기당 한 시점의 전류를 읽으므로 독립 계측으로 주기 내 피크 전류도 확인합니다. 90%에서 상측 OFF 지령 시간은 5 µs이고 데드타임을 적용한 하측 HIGH 시간은 약 4 µs입니다. 듀티를 올리는 동안 부트스트랩 전압과 전류 피크를 확인합니다. 실물에서 90% 연속 운전은 미검증입니다.
 
 ## 상태·오류 읽기
 
@@ -86,7 +104,7 @@ hb_request.run = 0; // 정지: 최대 다음 ADC callback, 정상 상태에서�
 | 1 | 무전류 offset 보정, 출력 OFF |
 | 2 | IDLE, 출력 OFF |
 | 3 | 양 하측 ON으로 bootstrap 충전 |
-| 4 | 선택한 방향으로 운전 중. 모드에 따라 전류 PI 또는 고정 듀티 적용 |
+| 4 | 선택한 방향으로 운전 중. 전류 PI, 고정 듀티 또는 평균 전압 지령 적용 |
 | 5 | 오류 latch, 출력 OFF |
 
 `hb_status.faults`는 bit mask입니다. 복수 원인이 함께 표시될 수 있습니다.
@@ -95,8 +113,8 @@ hb_request.run = 0; // 정지: 최대 다음 ADC callback, 정상 상태에서�
 |---|---|
 | 0x001 | ADC 입력 rail 근처 |
 | 0x002 | offset 범위 또는 보정 흔들림 |
-| 0x004 | 원시 측정 전류 ±1 A 초과 |
-| 0x008 | 유효하지 않은 모드 또는 선택한 모드의 지령이 범위 밖이거나 NaN/무한대 |
+| 0x004 | 필터 전 측정 전류 절댓값이 차단값 초과. 기본 1.5 A, 사용자 설정은 `current_limit_A` |
+| 0x008 | 잘못된 모드, 활성 지령 또는 운전 제한값이 허용 범위를 벗어나거나 NaN/무한대 |
 | 0x010 | 기본 출력 허용 guard=0 |
 | 0x020 | HAL ADC 오류 |
 | 0x040 | 구동 방향과 반대인 측정 전류 |

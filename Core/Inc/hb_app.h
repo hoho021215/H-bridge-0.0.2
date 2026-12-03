@@ -8,8 +8,11 @@
 typedef struct {
     float current_A;       /* 전류 지령 [A]. 허용 범위는 -HB_CURRENT_COMMAND_MAX_A부터 +HB_CURRENT_COMMAND_MAX_A까지입니다. */
     uint32_t run;          /* 0: 네 게이트 입력 LOW로 정지 요청, 1: 기동/운전 요청 */
-    uint32_t mode;         /* 0: current_A로 전류 PI 제어, 1: duty로 고정 듀티 제어. */
+    uint32_t mode;         /* 0=전류 PI, 1=고정 듀티, 2=평균 전압 지령. */
     float duty;            /* 고정 듀티 지령. +0.05=정방향 5%, -0.05=역방향 5%, 0=정지. */
+    float voltage_V;       /* 모드 2의 부호 있는 평균 전압 지령 [V]. HB_BUS_V 기준으로 듀티 환산. */
+    float duty_limit;      /* 모든 모드의 출력 듀티 크기 상한. 0 초과~HB_DUTY_MAX. */
+    float current_limit_A; /* 모든 모드의 원시 측정전류 차단값 [A]. 0 초과~HB_SOFTWARE_TRIP_A. */
 } HB_Request;
 
 /* 확인용 출력: 제어 코드가 갱신합니다. 값을 수정해도 출력 지령이 되지 않습니다. */

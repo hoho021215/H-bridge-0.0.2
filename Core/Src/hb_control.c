@@ -1,5 +1,7 @@
 #include "hb_control.h"
 #include "hb_config.h"
+#include <float.h>
+#include <math.h>
 
 /* 값 x를 lo~hi 안으로 제한합니다. 출력/적분/지령 변화량의 공통 제한 함수입니다. */
 static float clamp(float x, float lo, float hi)
@@ -24,6 +26,10 @@ void HB_Control_Init(HB_Control *c, uint32_t hardware_verified)
     c->state = HB_STATE_SENSOR_SETTLE;
     c->offset_count = (float)HB_ADC_MAX_COUNT * 0.5f;
     c->hardware_verified = hardware_verified != 0U ? 1U : 0U;
+    if (!(HB_BUS_V > 0.0f && HB_BUS_V <= FLT_MAX &&
+          HB_VOLTAGE_COMMAND_MAX_V > 0.0f && HB_VOLTAGE_COMMAND_MAX_V <= FLT_MAX)) {
+        HB_Control_Trip(c, HB_FAULT_CONFIGURATION);
+    }
 }
 
 void HB_Control_Trip(HB_Control *c, uint32_t faults)
@@ -85,6 +91,14 @@ void HB_Control_Step(HB_Control *c, uint16_t raw,
 void HB_Control_StepMode(HB_Control *c, uint16_t raw, uint32_t mode,
                          float command, uint32_t run_request)
 {
+    HB_Control_StepLimited(c, raw, mode, command, run_request,
+                           HB_DUTY_MAX, HB_SOFTWARE_TRIP_A);
+}
+
+void HB_Control_StepLimited(HB_Control *c, uint16_t raw, uint32_t mode,
+                            float command, uint32_t run_request,
+                            float duty_limit, float current_limit_A)
+{
     c->sample_count++;
     c->adc_raw = raw;
     if (c->faults != 0U) {
@@ -119,15 +133,31 @@ void HB_Control_StepMode(HB_Control *c, uint16_t raw, uint32_t mode,
 
     /* 과전류는 위 소프트웨어 필터 전 값으로 검사해 추가 필터 지연을 피합니다.
      * 센서 자체/R13-C20/ADC 변환 지연까지 없애는 하드웨어 보호는 아닙니다. */
-    if (c->current_A > HB_SOFTWARE_TRIP_A ||
-        c->current_A < -HB_SOFTWARE_TRIP_A) {
+    const float measured_magnitude_A = fabsf(c->current_A);
+    if (measured_magnitude_A > HB_SOFTWARE_TRIP_A ||
+        (current_limit_A > 0.0f && measured_magnitude_A > current_limit_A)) {
         HB_Control_Trip(c, HB_FAULT_OVERCURRENT);
         return;
     }
-    /* 선택된 모드의 양방향 지령만 검사합니다. 범위 비교로 NaN과 무한대도 거부합니다. */
-    const float command_limit = mode == HB_MODE_DUTY ? HB_DUTY_MAX : HB_CURRENT_COMMAND_MAX_A;
-    if ((mode != HB_MODE_CURRENT && mode != HB_MODE_DUTY) ||
-        !(command >= -command_limit && command <= command_limit)) {
+    float command_limit;
+    switch (mode) {
+    case HB_MODE_CURRENT:
+        command_limit = HB_CURRENT_COMMAND_MAX_A;
+        break;
+    case HB_MODE_DUTY:
+        command_limit = HB_DUTY_MAX;
+        break;
+    case HB_MODE_VOLTAGE:
+        command_limit = HB_VOLTAGE_COMMAND_MAX_V;
+        break;
+    default:
+        HB_Control_Trip(c, HB_FAULT_COMMAND);
+        return;
+    }
+    /* 지령은 선택한 모드의 단위로, 두 운전 상한은 모든 모드에서 검사합니다. */
+    if (!(command >= -command_limit && command <= command_limit) ||
+        !(duty_limit > 0.0f && duty_limit <= HB_DUTY_MAX) ||
+        !(current_limit_A > 0.0f && current_limit_A <= HB_SOFTWARE_TRIP_A)) {
         HB_Control_Trip(c, HB_FAULT_COMMAND);
         return;
     }
@@ -176,9 +206,11 @@ void HB_Control_StepMode(HB_Control *c, uint16_t raw, uint32_t mode,
         return;
     }
 
-    if (c->drive_mode == HB_MODE_DUTY) {
-        /* 부호로 방향을 정했고, 지령의 크기를 PWM 듀티로 바로 사용합니다. */
-        c->duty = (float)c->drive_direction * command;
+    if (c->drive_mode != HB_MODE_CURRENT) {
+        /* 전압 모드는 부호로 방향을 고르고, |평균전압 지령| / 버스전압으로 듀티를 구합니다. */
+        float magnitude = fabsf(command);
+        if (c->drive_mode == HB_MODE_VOLTAGE) magnitude /= HB_BUS_V;
+        c->duty = clamp(magnitude, 0.0f, duty_limit);
         return;
     }
 
@@ -197,8 +229,8 @@ void HB_Control_StepMode(HB_Control *c, uint16_t raw, uint32_t mode,
         : 1.0f;
     const float integral_step = HB_PI_KI_DUTY_PER_A_S * error * ts
                               - tracking_fraction * c->saturation_error_duty;
-    c->integrator = clamp(c->integrator + integral_step, -HB_DUTY_MAX, HB_DUTY_MAX);
+    c->integrator = clamp(c->integrator + integral_step, -duty_limit, duty_limit);
     const float requested_duty = HB_PI_KP_DUTY_PER_A * error + c->integrator;
-    c->duty = clamp(requested_duty, 0.0f, HB_DUTY_MAX);
+    c->duty = clamp(requested_duty, 0.0f, duty_limit);
     c->saturation_error_duty = requested_duty - c->duty;
 }
