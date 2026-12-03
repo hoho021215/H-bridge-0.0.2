@@ -8,9 +8,14 @@ typedef enum {
     HB_STATE_OFFSET_CALIBRATION, /* 실제 무전류 상태의 ADC 평균을 영점으로 수집. */
     HB_STATE_IDLE,               /* 보정 완료/기동 대기: 출력 OFF. */
     HB_STATE_BOOTSTRAP,          /* 상측 OFF/양 하측 ON으로 상측 드라이버 전원을 충전. */
-    HB_STATE_RUNNING,            /* 기동 때 선택한 방향의 전류 PI 제어. */
+    HB_STATE_RUNNING,            /* 기동 때 선택한 방향과 모드로 구동. */
     HB_STATE_FAULT               /* 오류 유지 상태: 출력 OFF, 재부팅 전 자동 재기동 없음. */
 } HB_State;
+
+typedef enum {
+    HB_MODE_CURRENT = 0U,       /* 전류 PI 제어. 지령 단위는 A. */
+    HB_MODE_DUTY = 1U           /* 고정 듀티 제어. 지령은 부호 있는 비율. */
+} HB_Mode;
 
 /* 오류 비트 마스크. 여러 원인이 있으면 OR로 함께 기록됩니다. */
 typedef enum {
@@ -18,7 +23,7 @@ typedef enum {
     HB_FAULT_ADC_RAIL         = 1U << 0,  /* ADC 측정값이 입력 범위 끝에 근접. */
     HB_FAULT_OFFSET           = 1U << 1,  /* 영점 평균 범위 또는 표본 흔들림 이상. */
     HB_FAULT_OVERCURRENT      = 1U << 2,  /* 필터 전 전류의 절댓값이 차단값 초과. */
-    HB_FAULT_COMMAND          = 1U << 3,  /* 지령 절댓값 상한 초과 또는 NaN/무한대. */
+    HB_FAULT_COMMAND          = 1U << 3,  /* 모드 오류, 지령 절댓값 상한 초과 또는 NaN/무한대. */
     HB_FAULT_NOT_VERIFIED     = 1U << 4,  /* 출력 허용 guard=0인 상태에서 구동 요청. */
     HB_FAULT_ADC_DRIVER       = 1U << 5,  /* HAL ADC 자체 보정/시작/변환 처리 오류. */
     HB_FAULT_CURRENT_POLARITY = 1U << 6,  /* 구동 방향과 반대인 전류 검출. */
@@ -43,6 +48,7 @@ typedef struct {
     uint32_t saw_idle_run_low;  /* 보정 후 run=0을 한 번 확인했는지: 부팅 중 run=1 자동 기동 방지. */
     uint32_t gates_enabled;     /* 출력 허용 요청. 실제 MOE/게이트 입력은 App이 적용합니다. */
     int32_t drive_direction;    /* +1: CCR1, -1: CCR2, 0: 대기. 명시적인 run=0까지 방향을 기억합니다. */
+    HB_Mode drive_mode;         /* 방향을 선택할 때의 모드. 명시적인 run=0까지 기억합니다. */
     uint16_t adc_raw;           /* 이번 ADC 원시 측정값 [count]. */
     uint16_t fault_adc_raw;     /* 첫 오류가 기록될 때의 최근 ADC값. 표본 수신 전에는 0. */
     float offset_count;        /* 전류 0 A에 해당하는 ADC 평균값 [count]. */
@@ -61,6 +67,9 @@ void HB_Control_Init(HB_Control *control, uint32_t hardware_verified);
 /* ADC 표본 하나로 보정/보호/기동 상태/PI를 갱신합니다. 정상 주기 50 us. */
 void HB_Control_Step(HB_Control *control, uint16_t adc_raw,
                      float command_A, uint32_t run_request);
+/* 선택된 모드의 지령으로 같은 보정·보호·기동 절차를 수행합니다. */
+void HB_Control_StepMode(HB_Control *control, uint16_t adc_raw, uint32_t mode,
+                         float command, uint32_t run_request);
 /* 오류 비트를 유지하고 출력 허용/지령/적분/듀티를 0으로 초기화합니다. */
 void HB_Control_Trip(HB_Control *control, uint32_t faults);
 #endif

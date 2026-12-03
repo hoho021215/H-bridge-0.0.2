@@ -15,6 +15,8 @@
 
 ```text
 hb_request.run
+hb_request.mode
+hb_request.duty
 hb_request.current_A
 hb_status.state
 hb_status.faults
@@ -35,19 +37,21 @@ hb_status.adc_irq_count
 
 `adc_irq_count`는 초당 약 20,000 증가해야 합니다. 기본 guard=0에서 `run=1`과 0이 아닌 지령으로 기동하면 fault `0x10`으로 정지하는 것이 정상입니다. 이 오류를 냈다면 다음 시험 전 MCU를 reset합니다.
 
-## 3. 모터 버스 없이 출력 파형 확인
+## 3. 모터 버스 없이 고정 듀티 파형 확인
 
-이 단계는 **DCV1 모터 버스를 물리적으로 분리한 검증용 빌드**에서 수행합니다. `hb_config.h`의 `HB_HARDWARE_VERIFIED`를 1로 설정하고 다시 빌드·다운로드합니다. 이름과 달리 이 매크로 자체가 실측을 수행하거나 하드웨어 확인 사실을 보증하지는 않습니다.
+**DCV1 모터 버스를 물리적으로 분리**하고 1·2단계에서 배선과 센서 측정을 확인합니다. 검증용 빌드는 `hb_config.h`의 `HB_HARDWARE_VERIFIED`를 1로 설정하고 다시 빌드·다운로드합니다. 센서 출력은 PA0에 계속 연결합니다. 고정 듀티 모드에서도 영점 보정, ADC 감시, 과전류·역극성 차단이 동작합니다.
 
-1. J1의 신호를 측정할 수 있게 연결합니다. `hb_request.run=0`을 유지합니다.
-2. 보정 완료 후 `hb_request.current_A=0.05`, 그다음 `hb_request.run=1`을 입력합니다.
-3. bootstrap 동안 상측 두 입력 LOW, 하측 두 입력 HIGH인지 확인합니다. 이후 A_H/A_L은 20 kHz 상보 신호, B_H는 LOW, B_L은 HIGH여야 합니다.
-4. `run=0`에서 네 입력이 모두 LOW인지 확인하고, 지령 `-0.05`로 다시 시작합니다. 충전 뒤 B_H/B_L에서 상보 PWM이 나오고 A_H는 LOW, A_L은 HIGH여야 합니다.
-5. 각 방향의 PWM 다리에서 상·하측이 동시에 HIGH가 되지 않는지와 약 1 µs dead time을 확인합니다. 입력과 실제 MOSFET gate의 전환 시각은 달라질 수 있습니다.
+1. J1의 게이트 입력 신호를 측정할 수 있게 연결합니다. 보정 후 `hb_request.run=0`, `hb_status.state=2`(IDLE), `hb_status.faults=0`을 확인합니다.
+2. Live Expressions에서 `hb_request.mode=1`(`HB_MODE_DUTY`), `hb_request.duty=0.05`, 마지막으로 `hb_request.run=1`을 입력합니다. 이때 0.05는 정방향 **5% 듀티**입니다. 이 모드에서는 `hb_request.current_A`를 사용하지 않습니다.
+3. 약 5 ms 부트스트랩 충전 동안 상측 두 입력은 LOW, 하측 두 입력은 HIGH입니다. 운전이 시작되면 TIM1 CCR1에 듀티가 적용되어 J1의 PWMA/PWMA~에 20 kHz 상보 PWM이 나오고 PWMB는 LOW, PWMB~는 HIGH여야 합니다. `state=4`(RUNNING)에서 `hb_request.duty`를 0.06으로 바꾸면 같은 방향의 새 듀티가 램프 없이 적용됩니다.
+4. `hb_request.run=0`을 입력하고 IDLE·네 입력 LOW를 확인합니다. 모터가 연결된 경우 축이 완전히 멈춘 뒤 `hb_request.duty=-0.05`, `hb_request.run=1` 순서로 입력합니다. 이번에는 충전 후 CCR2에 5%가 적용되어 PWMB/PWMB~에서 상보 PWM이 나오고 PWMA는 LOW, PWMA~는 HIGH여야 합니다.
+5. 각 방향에서 상·하측 PWM 입력 사이의 약 1 µs 데드타임을 확인하고 `hb_request.run=0`으로 정지합니다. `hb_status.duty`에는 부호를 제외한 듀티 크기가 표시됩니다.
 
-모터 버스가 없으면 지령 전류가 생기지 않아 PI 출력이 최대 듀티 50%까지 올라갑니다. 파형 확인용 조건이며 정상적인 전류 추종 시험 결과가 아닙니다.
+5% 지령이면 선택한 채널의 비교값은 180이고, 주기 50 µs 중 내부 PWM 기준 펄스는 2.5 µs입니다. TIM1이 상측의 켜지는 에지를 1 µs 늦추므로 정상 운전 중 J1에서 예상하는 상측 HIGH 폭은 약 1.5 µs입니다.
 
-## 4. 전류 제한 전원에서 전력단 시험
+허용 듀티 입력은 **−0.50~+0.50**이며 0은 출력을 끕니다. 고정 듀티에서는 출력 전류가 인가 전압·속도·부하에 따라 달라집니다. 모드나 방향을 바꾸려면 먼저 `run=0`으로 정지합니다. 운전 중 `run=1`을 유지하고 모드나 부호를 바꾸면 출력이 차단되며, 지령이 0을 거쳐 반대 부호가 되어도 명시적인 `run=0`을 기다립니다.
+
+## 4. 전류 제한 전원에서 전류 PI 제어 시험
 
 파형 확인 후 시험용 제한 전원을 사용해 12 V 모터 버스를 연결합니다. 임시 모터 가정은 [별도 문서](MOTOR_ASSUMPTIONS_KO.md)에 기록했습니다. 실제 부품·모터의 허용 조건을 확인해 초기 전류 제한을 정합니다.
 
@@ -57,6 +61,7 @@ MOSFET의 gate–source 전압과 bootstrap `VDDA−VSSA`를 적절한 차동/�
 
 ```c
 hb_request.run = 0;
+hb_request.mode = HB_MODE_CURRENT; // Live Expressions에서는 0 입력
 hb_request.current_A = 0.05f; // 0.05 A부터 시험
 hb_request.run = 1;
 ```
@@ -81,7 +86,7 @@ hb_request.run = 0; // 정지: 최대 다음 ADC callback, 정상 상태에서�
 | 1 | 무전류 offset 보정, 출력 OFF |
 | 2 | IDLE, 출력 OFF |
 | 3 | 양 하측 ON으로 bootstrap 충전 |
-| 4 | 선택한 방향의 전류 PI 제어 |
+| 4 | 선택한 방향으로 운전 중. 모드에 따라 전류 PI 또는 고정 듀티 적용 |
 | 5 | 오류 latch, 출력 OFF |
 
 `hb_status.faults`는 bit mask입니다. 복수 원인이 함께 표시될 수 있습니다.
@@ -91,7 +96,7 @@ hb_request.run = 0; // 정지: 최대 다음 ADC callback, 정상 상태에서�
 | 0x001 | ADC 입력 rail 근처 |
 | 0x002 | offset 범위 또는 보정 흔들림 |
 | 0x004 | 원시 측정 전류 ±1 A 초과 |
-| 0x008 | 전류 지령 절댓값 상한 초과 또는 NaN/무한대 |
+| 0x008 | 유효하지 않은 모드 또는 선택한 모드의 지령이 범위 밖이거나 NaN/무한대 |
 | 0x010 | 기본 출력 허용 guard=0 |
 | 0x020 | HAL ADC 오류 |
 | 0x040 | 구동 방향과 반대인 측정 전류 |

@@ -7,7 +7,7 @@ extern TIM_HandleTypeDef htim1;
 
 /* 외부에서는 hb_request만 입력하고 hb_status를 확인합니다.
  * 실제 제어 상태와 PWM 갱신은 주로 ADC 인터럽트가 담당합니다. */
-volatile HB_Request hb_request = {0.0f, 0U};
+volatile HB_Request hb_request = {.mode = HB_MODE_CURRENT};
 volatile HB_Status hb_status = {0};
 static HB_Control control;
 static volatile uint32_t initialized = 0U;
@@ -104,8 +104,7 @@ void HB_App_Init(void)
     /* 부팅 시 출력과 지령을 끈 상태에서 시작하며, run=1을 자동 요청하지 않습니다. */
     kill_outputs();
     HB_Control_Init(&control, HB_HARDWARE_VERIFIED);
-    hb_request.current_A = 0.0f;
-    hb_request.run = 0U;
+    hb_request = (HB_Request){.mode = HB_MODE_CURRENT};
     initialized = 1U;
     if (configuration_valid() == 0U) {
         trip(HB_FAULT_CONFIGURATION);
@@ -165,16 +164,17 @@ void HB_App_Init(void)
 }
 
 /* 정상 주기에서는 ADC 완료마다 20 kHz(50 us)로 호출됩니다.
- * 측정값 취득 -> 상태/보호/PI 계산 -> 실제 PWM 반영 순서입니다. */
+ * 측정값 취득 -> 보호/모드에 따른 듀티 계산 -> 실제 PWM 반영 순서입니다. */
 void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
 {
     if (hadc->Instance != ADC1 || initialized == 0U) return;
     const uint16_t raw = (uint16_t)HAL_ADC_GetValue(hadc);
     last_adc_ms = HAL_GetTick();
     /* 한 제어 주기에서 사용할 입력을 각각 한 번 읽습니다. */
-    const float command = hb_request.current_A;
+    const uint32_t mode = hb_request.mode;
+    const float command = mode == HB_MODE_DUTY ? hb_request.duty : hb_request.current_A;
     const uint32_t run = hb_request.run;
-    HB_Control_Step(&control, raw, command, run);
+    HB_Control_StepMode(&control, raw, mode, command, run);
     if (control.gates_enabled == 0U) {
         kill_outputs();
     } else {

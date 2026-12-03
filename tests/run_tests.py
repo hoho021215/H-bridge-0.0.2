@@ -16,6 +16,17 @@ COMMON_CASES = [
     "bad_frequency", "adc_start_failure", "timer_start_failure",
     "offset_retry", "offset_retry_fault", "offset_wide_fault", "offset_mean_fault",
     "rail_snapshot",
+    "duty_guard", "duty_invalid_positive", "duty_invalid_negative",
+    "duty_invalid_nan", "duty_invalid_pos_inf", "duty_invalid_neg_inf",
+    "duty_invalid_mode", "duty_invalid_mode_max",
+]
+
+DUTY_VERIFIED_CASES = [
+    "duty_positive", "duty_negative", "duty_zero", "duty_reverse_interlock",
+    "duty_zero_reverse_interlock", "duty_to_current_zero_interlock",
+    "duty_current_to_zero_interlock", "duty_inactive_input", "duty_inactive_current_mode",
+    "duty_overcurrent", "duty_negative_overcurrent", "duty_polarity", "duty_rail",
+    "duty_adc_error", "duty_timeout",
 ]
 
 
@@ -45,7 +56,8 @@ def main():
                      f"-DHB_DEADTIME_TICKS={deadtime}", "-Itests/fakes", "-ICore/Inc",
                      "Core/Src/hb_app.c", "Core/Src/hb_control.c", "tests/test_app.c",
                      "-o", target])
-        cases = COMMON_CASES + (["run_stop", "reverse", "polarity_snapshot"] if verified else [])
+        cases = COMMON_CASES + (["run_stop", "reverse", "polarity_snapshot"]
+                                + DUTY_VERIFIED_CASES if verified else [])
         for case in cases:
             run([target, case])
             count += 1

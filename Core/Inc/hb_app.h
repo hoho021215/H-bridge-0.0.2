@@ -4,10 +4,12 @@
 #include "hb_control.h"
 
 /* 사용자 입력: 응용 코드 또는 Live Expressions에서 변경하는 지령입니다.
- * 방향을 바꿀 때 run=0을 요청하고 축이 멈춘 뒤 새 지령과 run=1을 입력합니다. */
+ * 방향이나 모드를 바꿀 때 run=0을 요청하고 축이 멈춘 뒤 새 지령과 run=1을 입력합니다. */
 typedef struct {
     float current_A;       /* 전류 지령 [A]. 허용 범위는 -HB_CURRENT_COMMAND_MAX_A부터 +HB_CURRENT_COMMAND_MAX_A까지입니다. */
     uint32_t run;          /* 0: 네 게이트 입력 LOW로 정지 요청, 1: 기동/운전 요청 */
+    uint32_t mode;         /* 0: current_A로 전류 PI 제어, 1: duty로 고정 듀티 제어. */
+    float duty;            /* 고정 듀티 지령. +0.05=정방향 5%, -0.05=역방향 5%, 0=정지. */
 } HB_Request;
 
 /* 확인용 출력: 제어 코드가 갱신합니다. 값을 수정해도 출력 지령이 되지 않습니다. */
@@ -24,7 +26,7 @@ typedef struct {
     float current_A;           /* 영점/감도를 적용한 전류 [A], 소프트웨어 필터 적용 전 */
     float filtered_A;          /* PI 제어 입력으로 사용하는 필터 전류 [A] */
     float reference_A;         /* 변화율 제한을 거친 내부 전류 지령 [A] */
-    float duty;                /* PI 계산 듀티 [0~1 비율]. 0.10=10%, 입력용 변수가 아닙니다. */
+    float duty;                /* PWM에 적용하는 듀티 크기 [0~1 비율]. 0.10=10%. */
     uint32_t offset_attempt;      /* 영점 보정 회차. 0=표본 수집 전, 1=최초, 2=재측정. */
     uint32_t offset_min_count;    /* 현재/마지막 보정 회차의 최소 ADC [count]. 수집 전 0. */
     uint32_t offset_max_count;    /* 현재/마지막 보정 회차의 최대 ADC [count]. 수집 전 0. */

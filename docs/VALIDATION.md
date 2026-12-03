@@ -23,7 +23,7 @@ Host GCC에서 `-std=c11 -O2 -Wall -Wextra -Werror -Wpedantic`으로 빌드했�
 
 평균 RL 모델에서 L=200 µH, R=0.8·1.4·2.0 Ω 각각에 ±0.200 A 지령을 시험했습니다. 역기전력 2.4 V 변화 전후 모든 경우 전류의 절댓값이 약 **0.1994~0.1995 A**였습니다. 모델은 12 V 버스, 1 표본 지연, 1 µs 손실 근사, ADC 양자화를 사용합니다. 실제 PWM 전류 리플과 기계적 방향 전환은 실물 계측 대상입니다.
 
-### 2. App 모의 HAL 41개 시나리오
+### 2. App 모의 HAL 72개 시나리오
 
 동일 test runner가 `HB_HARDWARE_VERIFIED=0/1` 두 빌드를 실행했습니다.
 
@@ -33,6 +33,8 @@ Host GCC에서 `-std=c11 -O2 -Wall -Wextra -Werror -Wpedantic`으로 빌드했�
 - 평균 범위를 벗어나거나 한쪽으로 크게 튄 영점 표본 거부, 재측정 중 유지한 `run=1`로 자동 기동 차단
 - 입력 111의 레일 오류와 구동 중 역극성 오류에서 최초 ADC 표본 보존, 오류 후 실시간 ADC 갱신
 - 양수 지령에서 CCR1 PWM, 음수 지령에서 CCR2 PWM, 정지와 오류에서 MOE OFF
+- 고정 듀티에서 정·역방향 비교값, 같은 방향의 듀티 갱신, 모드 전환 시 정지와 명시적인 재기동
+- 고정 듀티 모드의 잘못된 지령, 원시 과전류, 역극성, ADC 오류 및 콜백 중단 시 출력 차단
 - 운전 중 부호 전환 차단, `run=0` 후 재기동, 0 A를 거친 부호 전환 차단
 - ADC driver 오류·샘플 중단·비상 정지, PRIMASK 저장/복원
 - CH2 PWM2 오설정, ADC rank/differential 오설정 거부
@@ -54,11 +56,11 @@ make CROSS_COMPILE=/path/to/arm-none-eabi-
 
 | 항목 | 결과 |
 |---|---|
-| text | 12,628 B |
+| text | 12,692 B |
 | data | 20 B |
-| bss | 4,468 B, 4 KiB stack 예약 포함 |
-| FLASH 사용량 | 12,648 B / 512 KiB |
-| RAM 사용량 | 4,480 B / 64 KiB |
+| bss | 4,484 B, 4 KiB stack 예약 포함 |
+| FLASH 사용량 | 12,712 B / 512 KiB |
+| RAM 사용량 | 4,496 B / 64 KiB |
 
 CCM 16 KiB는 이 linker script에서 사용하지 않습니다. 이전 사용자 runtime의 object를 재사용하지 않는 새 build 디렉터리에서 표준 라이브러리 링크를 확인했습니다. Makefile 빌드에는 GCC뿐 아니라 newlib-nano/nosys 라이브러리도 필요하며 CI 설치 목록에 포함했습니다. 다른 GCC 버전·옵션에서는 크기와 파일 hash가 달라질 수 있습니다. 생성 binary는 Git에 커밋하지 않으며 workflow에서 기본 출력 차단 빌드를 생성할 수 있습니다. 원격 workflow 실행 성공은 별도의 상태입니다.
 

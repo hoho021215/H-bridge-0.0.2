@@ -62,17 +62,27 @@ python3 tests/run_tests.py
 
 ## 지령 입력
 
-CubeIDE Live Expressions에 `hb_request`와 `hb_status`를 추가합니다. 보정 완료, 정상 IDLE, 배선 검증용 설정을 확인한 뒤 다음 순서로 입력합니다.
+CubeIDE Live Expressions에 `hb_request`와 `hb_status`를 추가합니다. 영점 보정 후 `state=2`(IDLE), `faults=0`을 확인합니다. 기본 모드는 전류 PI 제어입니다.
+
+| `hb_request.mode` | 운전 중 바꿀 지령 | 허용 범위 |
+|---|---|---|
+| 0 (`HB_MODE_CURRENT`) | `hb_request.current_A`, 전류 PI가 듀티를 조절 | −0.5~+0.5 A |
+| 1 (`HB_MODE_DUTY`) | `hb_request.duty`, 부호로 방향을 선택하고 크기를 직접 적용 | −0.50~+0.50 (−50~+50%) |
+
+**전류 제어**는 다음 순서로 시작합니다.
 
 ```c
 hb_request.run = 0;          // 보정 후 run=0을 한 번 확인해야 시작 가능
+hb_request.mode = HB_MODE_CURRENT;
 hb_request.current_A = 0.1f; // 정방향 +0.1 A, 역방향 시험은 -0.1f
 hb_request.run = 1;          // 5 ms bootstrap 후 전류 지령을 서서히 적용
 
 hb_request.run = 0;          // 정지: 4개 게이트 입력 LOW
 ```
 
-방향을 바꿀 때는 `run=0`을 주고 축이 멈춘 뒤 반대 부호 지령을 넣어 다시 기동합니다. 운전 중 반대 부호를 입력하면 출력이 꺼지고 `run=0`을 받을 때까지 기동 대기 상태가 유지됩니다. 오류는 MCU reset까지 유지됩니다. 기본 검증 guard=0에서 시작을 요청하면 `HB_FAULT_NOT_VERIFIED`로 정지합니다.
+**고정 듀티 파형 시험**은 DCV1 모터 버스를 분리하고 출력 허용 검증용 빌드로 진행합니다. `hb_request.run=0`에서 `hb_request.mode=1`, `hb_request.duty=0.05`, `hb_request.run=1` 순서로 입력하면 충전 후 A 다리에서 5% PWM이 나옵니다. 같은 방향에서는 듀티 변경이 램프 없이 적용됩니다. 역방향 5%는 정지 후 `hb_request.duty=-0.05`로 기동해 B 다리에서 확인합니다. 고정 듀티에서도 영점 보정과 전류 보호가 동작합니다. [배선 및 단계별 파형 시험](docs/BRINGUP_KO.md)
+
+모드나 방향을 바꿀 때는 먼저 `run=0`으로 정지하고, 역방향 기동 전에는 축이 완전히 멈췄는지 확인합니다. 운전 중 모드나 부호를 바꾸면 출력이 꺼지고 명시적인 `run=0`을 기다립니다. 오류는 MCU reset까지 유지됩니다. 기본 검증 guard=0에서 기동을 요청하면 `HB_FAULT_NOT_VERIFIED`로 정지합니다.
 
 ## 참고한 기존 예제
 

@@ -79,6 +79,12 @@ static void collect_offset(HB_Control *c, uint16_t raw)
 void HB_Control_Step(HB_Control *c, uint16_t raw,
                      float command_A, uint32_t run_request)
 {
+    HB_Control_StepMode(c, raw, HB_MODE_CURRENT, command_A, run_request);
+}
+
+void HB_Control_StepMode(HB_Control *c, uint16_t raw, uint32_t mode,
+                         float command, uint32_t run_request)
+{
     c->sample_count++;
     c->adc_raw = raw;
     if (c->faults != 0U) {
@@ -118,22 +124,25 @@ void HB_Control_Step(HB_Control *c, uint16_t raw,
         HB_Control_Trip(c, HB_FAULT_OVERCURRENT);
         return;
     }
-    /* 양방향 지령의 절댓값을 제한하며, NaN과 +/-무한대도 거부합니다. */
-    if (!(command_A >= -HB_CURRENT_COMMAND_MAX_A &&
-          command_A <= HB_CURRENT_COMMAND_MAX_A)) {
+    /* 선택된 모드의 양방향 지령만 검사합니다. 범위 비교로 NaN과 무한대도 거부합니다. */
+    const float command_limit = mode == HB_MODE_DUTY ? HB_DUTY_MAX : HB_CURRENT_COMMAND_MAX_A;
+    if ((mode != HB_MODE_CURRENT && mode != HB_MODE_DUTY) ||
+        !(command >= -command_limit && command <= command_limit)) {
         HB_Control_Trip(c, HB_FAULT_COMMAND);
         return;
     }
-    if (run_request == 0U) {
-        /* 정상 정지 요청: 이후 새 시작을 허용하되 듀티/적분/내부 지령은 모두 0으로 만듭니다. */
-        c->saw_idle_run_low = 1U;
-        c->drive_direction = 0;
-        c->state = HB_STATE_IDLE;
-        c->phase_count = 0U;
-        stop_output(c);
-        return;
-    }
-    if (command_A == 0.0f) {
+
+    const int32_t requested_direction = command > 0.0f ? 1 : -1;
+    const uint32_t drive_changed = c->drive_direction != 0 &&
+        (mode != c->drive_mode || (command != 0.0f && c->drive_direction != requested_direction));
+    if (run_request == 0U || command == 0.0f || drive_changed != 0U) {
+        if (run_request == 0U) {
+            c->saw_idle_run_low = 1U;
+            c->drive_direction = 0;
+        } else if (drive_changed != 0U) {
+            /* 0 지령을 거쳐도 방향과 모드를 기억하며, 전환 시 run=0을 기다립니다. */
+            c->saw_idle_run_low = 0U;
+        }
         c->state = HB_STATE_IDLE;
         c->phase_count = 0U;
         stop_output(c);
@@ -146,16 +155,6 @@ void HB_Control_Step(HB_Control *c, uint16_t raw,
         HB_Control_Trip(c, HB_FAULT_NOT_VERIFIED);
         return;
     }
-    const int32_t requested_direction = command_A > 0.0f ? 1 : -1;
-    if (c->drive_direction != 0 && c->drive_direction != requested_direction) {
-        /* 운전 중 부호 변경을 감지하면 출력 차단 후 명시적인 run=0을 기다립니다.
-         * 중간에 0 A 지령이 들어와도 그전의 구동 방향을 기억합니다. */
-        c->saw_idle_run_low = 0U;
-        c->state = HB_STATE_IDLE;
-        c->phase_count = 0U;
-        stop_output(c);
-        return;
-    }
     if ((float)requested_direction * c->current_A < HB_POLARITY_TRIP_A) {
         HB_Control_Trip(c, HB_FAULT_CURRENT_POLARITY);
         return;
@@ -163,16 +162,23 @@ void HB_Control_Step(HB_Control *c, uint16_t raw,
 
     if (c->state == HB_STATE_IDLE) {
         c->drive_direction = requested_direction;
+        c->drive_mode = (HB_Mode)mode;
         c->state = HB_STATE_BOOTSTRAP;
         c->phase_count = 0U;
         c->gates_enabled = 1U;
         return; /* 듀티 0 + 출력 허용 => Q1/Q3 OFF, Q2/Q4 ON으로 부트스트랩 충전. */
     }
     if (c->state == HB_STATE_BOOTSTRAP) {
-        /* 약 5 ms 충전 중 PI를 계산하지 않습니다. 매번 재기동 시 이 단계를 거칩니다. */
+        /* 약 5 ms 충전 중 듀티는 0입니다. 매번 재기동 시 이 단계를 거칩니다. */
         if (++c->phase_count >= HB_BOOTSTRAP_SAMPLES) {
             c->state = HB_STATE_RUNNING;
         }
+        return;
+    }
+
+    if (c->drive_mode == HB_MODE_DUTY) {
+        /* 부호로 방향을 정했고, 지령의 크기를 PWM 듀티로 바로 사용합니다. */
+        c->duty = (float)c->drive_direction * command;
         return;
     }
 
@@ -180,7 +186,7 @@ void HB_Control_Step(HB_Control *c, uint16_t raw,
      * 지령 0/정지 요청은 위에서 즉시 OFF 처리하므로 이 ramp를 기다리지 않습니다. */
     const float ts = 1.0f / (float)HB_PWM_HZ;
     const float slew = HB_REFERENCE_SLEW_A_S * ts;
-    c->reference_A += clamp(command_A - c->reference_A, -slew, slew);
+    c->reference_A += clamp(command - c->reference_A, -slew, slew);
     /* 전류 지령과 피드백은 부호를 유지하고, PI는 선택한 방향의 듀티 크기를 계산합니다. */
     const float error = (float)c->drive_direction * (c->reference_A - c->filtered_A);
     /* 이전 주기에 듀티 한계를 벗어난 양을 적분항에서 되돌립니다.

@@ -39,7 +39,7 @@
  * ADC 기반 소프트웨어 정지는 별도의 하드웨어 단락 보호를 대신하지 않습니다. */
 #define HB_CURRENT_COMMAND_MAX_A   0.5f   /* 전류 지령 절댓값 상한 [A]. 부호로 정방향과 역방향을 선택합니다. */
 #define HB_SOFTWARE_TRIP_A          1.0f   /* 필터 전 측정 전류의 절댓값이 이 값 [A]을 초과하면 오류 유지 정지. */
-#define HB_DUTY_MAX                 0.50f  /* PI 듀티 상한 [0~1]. 50%에 고정하는 명령이 아니며 현재 0.50 초과는 거부. */
+#define HB_DUTY_MAX                 0.50f  /* PI 출력과 고정 듀티 지령에 적용하는 최대 듀티 [0~1]. */
 #define HB_PI_KP_DUTY_PER_A         0.05f  /* 비례 이득 [duty/A]. 현재 전류 오차에 즉시 비례하는 듀티 보정량. */
 #define HB_PI_KI_DUTY_PER_A_S       5.0f   /* 적분 이득 [duty/(A*s)]. 오차*제어주기를 누적해 지속 오차를 줄입니다. */
 #define HB_CURRENT_LPF_ALPHA        0.2f   /* 전류 제어용 필터 계수. 새 측정값 20% + 이전 필터값 80%. 과전류 검사는 필터 전. */

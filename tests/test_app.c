@@ -4,6 +4,7 @@
 #include "hb_app.h"
 #include "hb_config.h"
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -159,6 +160,219 @@ static void check_latched(uint32_t cause)
     assert((hb_status.faults & cause) != 0U && moe() == 0U);
 }
 
+/* Fixed-duty checks observe the App's compare register writes. Hardware
+ * shadow-register latching and electrical waveforms remain outside this model. */
+static void assert_outputs_off(void)
+{
+    assert(moe() == 0U && hb_status.gates_enabled == 0U);
+    assert(TIM1->CCR1 == 0U && TIM1->CCR2 == 0U);
+    assert(hb_status.duty == 0.0f && hb_status.faults == 0U);
+}
+
+static void request_duty(float duty)
+{
+    hb_request.mode = HB_MODE_DUTY;
+    hb_request.duty = duty;
+    hb_request.run = 1U;
+    sample(2048U);
+}
+
+static void finish_bootstrap(void)
+{
+    assert(hb_status.state == HB_STATE_BOOTSTRAP && moe() != 0U);
+    for (unsigned k = 0; k < HB_BOOTSTRAP_SAMPLES; ++k) {
+        assert(TIM1->CCR1 == 0U && TIM1->CCR2 == 0U);
+        sample(2048U);
+    }
+    assert(hb_status.state == HB_STATE_RUNNING && hb_status.duty == 0.0f);
+    sample(2048U);
+}
+
+static void assert_duty_compare(float signed_duty)
+{
+    const float magnitude = signed_duty < 0.0f ? -signed_duty : signed_duty;
+    const uint32_t expected = (uint32_t)(magnitude * (float)HB_PWM_PERIOD_TICKS);
+    assert(hb_status.state == HB_STATE_RUNNING && hb_status.faults == 0U);
+    assert(moe() != 0U && hb_status.gates_enabled == 1U);
+    assert(hb_status.duty == magnitude);
+    assert(hb_status.reference_A == 0.0f); /* Open loop does not reuse the current ramp. */
+    assert(TIM1->CCR1 == (signed_duty > 0.0f ? expected : 0U));
+    assert(TIM1->CCR2 == (signed_duty < 0.0f ? expected : 0U));
+}
+
+static void hold_interlock(unsigned samples)
+{
+    for (unsigned k = 0; k < samples; ++k) {
+        sample(2048U);
+        assert(hb_status.state == HB_STATE_IDLE);
+        assert_outputs_off();
+    }
+}
+
+static void fixed_duty_case(const char *name)
+{
+    calibrate();
+    if (strcmp(name, "duty_guard") == 0) {
+        request_duty(-0.25f);
+        if (HB_HARDWARE_VERIFIED == 0U) {
+            check_latched(HB_FAULT_NOT_VERIFIED);
+        } else {
+            finish_bootstrap();
+            assert_duty_compare(-0.25f);
+        }
+        return;
+    }
+    if (strncmp(name, "duty_invalid_", 13U) == 0) {
+        hb_request.mode = HB_MODE_DUTY;
+        hb_request.duty = 0.25f;
+        hb_request.run = 1U;
+        if (strcmp(name, "duty_invalid_positive") == 0) hb_request.duty = HB_DUTY_MAX + 0.001f;
+        else if (strcmp(name, "duty_invalid_negative") == 0) hb_request.duty = -HB_DUTY_MAX - 0.001f;
+        else if (strcmp(name, "duty_invalid_nan") == 0) hb_request.duty = NAN;
+        else if (strcmp(name, "duty_invalid_pos_inf") == 0) hb_request.duty = INFINITY;
+        else if (strcmp(name, "duty_invalid_neg_inf") == 0) hb_request.duty = -INFINITY;
+        else if (strcmp(name, "duty_invalid_mode") == 0) hb_request.mode = HB_MODE_DUTY + 1U;
+        else if (strcmp(name, "duty_invalid_mode_max") == 0) hb_request.mode = UINT32_MAX;
+        else assert(!"Unknown invalid-duty test case");
+        sample(2048U);
+        check_latched(HB_FAULT_COMMAND);
+        return;
+    }
+    assert(HB_HARDWARE_VERIFIED != 0U);
+    if (strcmp(name, "duty_inactive_input") == 0) {
+        hb_request.current_A = NAN; /* Not the active input in DUTY mode. */
+        request_duty(0.25f);
+        finish_bootstrap();
+        assert_duty_compare(0.25f);
+        hb_request.current_A = INFINITY;
+        sample(2048U);
+        assert_duty_compare(0.25f);
+        hb_request.current_A = -INFINITY;
+        sample(2048U);
+        assert_duty_compare(0.25f);
+        return;
+    }
+    if (strcmp(name, "duty_inactive_current_mode") == 0) {
+        hb_request.mode = HB_MODE_CURRENT;
+        hb_request.duty = NAN; /* Not the active input in CURRENT mode. */
+        request_start();
+        finish_bootstrap();
+        for (unsigned k = 0; k < 500U; ++k) sample(2048U);
+        assert(hb_status.faults == 0U && TIM1->CCR1 > 0U && TIM1->CCR2 == 0U);
+        hb_request.duty = INFINITY;
+        sample(2048U);
+        assert(hb_status.faults == 0U && moe() != 0U);
+        hb_request.duty = -INFINITY;
+        sample(2048U);
+        assert(hb_status.faults == 0U && moe() != 0U);
+        return;
+    }
+
+    const float initial = strcmp(name, "duty_negative") == 0 ? -0.25f : 0.25f;
+    request_duty(initial);
+    finish_bootstrap();
+    assert_duty_compare(initial);
+    if (strcmp(name, "duty_positive") == 0 || strcmp(name, "duty_negative") == 0) {
+        /* Same-direction updates apply directly, without PI/ramp or re-precharge. */
+        const float updated = initial > 0.0f ? 0.125f : -0.125f;
+        hb_request.duty = updated;
+        assert_duty_compare(initial); /* Mailbox write alone does not touch PWM. */
+        sample(2048U);
+        assert_duty_compare(updated);
+        hb_request.duty = initial > 0.0f ? HB_DUTY_MAX : -HB_DUTY_MAX;
+        sample(2048U);
+        assert_duty_compare(initial > 0.0f ? HB_DUTY_MAX : -HB_DUTY_MAX);
+        hb_request.run = 0U;
+        sample(2048U);
+        assert_outputs_off();
+    } else if (strcmp(name, "duty_zero") == 0) {
+        hb_request.duty = 0.0f;
+        sample(2048U);
+        assert(hb_status.state == HB_STATE_IDLE);
+        assert_outputs_off();
+        /* Same direction may re-start after a zero command, with a new bootstrap. */
+        hb_request.duty = 0.125f;
+        sample(2048U);
+        finish_bootstrap();
+        assert_duty_compare(0.125f);
+    } else if (strcmp(name, "duty_reverse_interlock") == 0) {
+        hb_request.duty = -0.25f;
+        hold_interlock(HB_BOOTSTRAP_SAMPLES + 2U);
+        hb_request.duty = 0.25f; /* Reverting the command must not bypass the lock. */
+        hold_interlock(2U);
+        hb_request.run = 0U;
+        sample(2048U);
+        request_duty(-0.25f);
+        finish_bootstrap();
+        assert_duty_compare(-0.25f);
+    } else if (strcmp(name, "duty_zero_reverse_interlock") == 0) {
+        hb_request.duty = 0.0f;
+        sample(2048U);
+        assert_outputs_off();
+        hb_request.duty = -0.25f;
+        hold_interlock(HB_BOOTSTRAP_SAMPLES + 2U);
+        hb_request.run = 0U;
+        sample(2048U);
+        request_duty(-0.25f);
+        finish_bootstrap();
+        assert_duty_compare(-0.25f);
+    } else if (strcmp(name, "duty_to_current_zero_interlock") == 0) {
+        hb_request.mode = HB_MODE_CURRENT;
+        hb_request.current_A = 0.0f;
+        sample(2048U);
+        assert_outputs_off();
+        hb_request.current_A = 0.2f;
+        hold_interlock(HB_BOOTSTRAP_SAMPLES + 2U);
+        hb_request.mode = HB_MODE_DUTY;
+        hold_interlock(2U); /* Returning to the old mode cannot bypass the lock. */
+        hb_request.run = 0U;
+        sample(2048U);
+        hb_request.mode = HB_MODE_CURRENT;
+        request_start();
+        finish_bootstrap();
+        assert(hb_status.state == HB_STATE_RUNNING && hb_status.faults == 0U);
+    } else if (strcmp(name, "duty_current_to_zero_interlock") == 0) {
+        /* Start with DUTY, explicitly stop, then establish a CURRENT session. */
+        hb_request.run = 0U;
+        sample(2048U);
+        hb_request.mode = HB_MODE_CURRENT;
+        request_start();
+        finish_bootstrap();
+        hb_request.mode = HB_MODE_DUTY;
+        hb_request.duty = 0.0f;
+        sample(2048U);
+        assert_outputs_off();
+        hb_request.duty = 0.25f;
+        hold_interlock(HB_BOOTSTRAP_SAMPLES + 2U);
+        hb_request.run = 0U;
+        sample(2048U);
+        request_duty(0.25f);
+        finish_bootstrap();
+        assert_duty_compare(0.25f);
+    } else if (strcmp(name, "duty_overcurrent") == 0) {
+        sample(2400U); /* ~+1.42 A: fixed duty must retain raw overcurrent protection. */
+        check_latched(HB_FAULT_OVERCURRENT);
+    } else if (strcmp(name, "duty_negative_overcurrent") == 0) {
+        sample(1696U); /* ~-1.42 A: absolute protection has no direction exemption. */
+        check_latched(HB_FAULT_OVERCURRENT);
+    } else if (strcmp(name, "duty_polarity") == 0) {
+        sample(1990U); /* ~-0.23 A is opposed to positive duty. */
+        check_latched(HB_FAULT_CURRENT_POLARITY);
+    } else if (strcmp(name, "duty_rail") == 0) {
+        sample(4095U);
+        check_latched(HB_FAULT_ADC_RAIL);
+    } else if (strcmp(name, "duty_adc_error") == 0) {
+        HAL_ADC_ErrorCallback(&hadc1);
+        check_latched(HB_FAULT_ADC_DRIVER);
+    } else if (strcmp(name, "duty_timeout") == 0) {
+        now_ms = hb_status.last_adc_ms + HB_ADC_TIMEOUT_MS + 1U;
+        HB_App_SafetyTick1ms();
+        check_latched(HB_FAULT_ADC_TIMEOUT);
+    } else {
+        assert(!"Unknown fixed-duty test case");
+    }
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
@@ -177,7 +391,9 @@ int main(int argc, char **argv)
     if (strcmp(name, "timer_start_failure") == 0) timer_start_result = HAL_ERROR;
     HB_App_Init();
 
-    if (strncmp(name, "bad_", 4U) == 0) {
+    if (strncmp(name, "duty_", 5U) == 0) {
+        fixed_duty_case(name);
+    } else if (strncmp(name, "bad_", 4U) == 0) {
         assert(hb_status.faults == HB_FAULT_CONFIGURATION);
         assert(moe() == 0U && adc_starts == 0U && timer_starts == 0U);
     } else if (strcmp(name, "adc_start_failure") == 0) {
